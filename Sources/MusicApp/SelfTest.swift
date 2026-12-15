@@ -4,7 +4,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 
-/// Headless smoke test: `音乐 --self-test [folder]`
+/// Headless smoke test: `Nocturne --self-test [folder]`
 ///
 /// Exercises the two halves that cannot be checked by looking at a screenshot —
 /// the metadata scan of real files and real playback through `AVAudioPlayer` —
@@ -164,6 +164,16 @@ enum SelfTest {
         let okScroll = checkTableScrollRestore()
         let okOpacityToken = checkOpacityRenderToken()
         let okScratch = checkScratchSession()
+        let okLyricsParse = checkLyricsParse()
+        let okLyricsIndex = checkLyricsLineIndex()
+        let okLyricsNetEase = checkLyricsNetEaseDecode()
+        let okLyricsRanking = checkLyricsRanking()
+        let okLyricsCache = checkLyricsCache()
+        let okLyricsSidecar = checkLyricsSidecar()
+        let okLyricsController = checkLyricsController()
+        let okLyricsFont = checkAppearanceLyricsFont()
+        let okPlayingSelection = checkPlayingSelection()
+        let okSpectrumPhysics = checkSpectrumPhysics()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -185,7 +195,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics))")
         exit(ok ? 0 : 1)
     }
 
@@ -1187,22 +1198,32 @@ enum SelfTest {
     }
 
     private static func checkOrder(_ store: LibraryStore) -> Bool {
-        let visible = store.allVisibleTracks
-        guard visible.count > 1 else { return false }
-        for i in 1..<visible.count where !libraryOrdered(visible[i - 1], visible[i]) {
-            print("selftest: order broken at \(i): \(describe(visible[i - 1])) → \(describe(visible[i]))")
-            return false
+        guard !store.groups.isEmpty else { return false }
+        var previous: AlbumGroup?
+        var checked = 0
+        for group in store.groups {
+            if let previous, !albumGroupOrdered(previous, group) {
+                print("selftest: album order broken: \(previous.albumArtist) \(previous.year) \(previous.album) → \(group.albumArtist) \(group.year) \(group.album)")
+                return false
+            }
+            let tracks = group.tracks
+            if tracks.count > 1 {
+                for i in 1..<tracks.count where !trackOrdered(tracks[i - 1], tracks[i]) {
+                    print("selftest: order broken at \(i): \(describe(tracks[i - 1])) → \(describe(tracks[i]))")
+                    return false
+                }
+            }
+            checked += tracks.count
+            previous = group
         }
-        // Disc numbers must actually exist somewhere, otherwise the disc-level
-        // assertion above never runs on real data.
         let multiDisc = store.tracks.filter { $0.discNumber > 1 }.count
-        print("selftest: rows ordered artist → album → disc → track (\(multiDisc) tracks beyond disc 1)")
+        print("selftest: albums ordered album artist → year desc → album; tracks disc → track (\(checked) tracks, \(multiDisc) beyond disc 1)")
         return true
     }
 
     /// Artist / genre groups span many albums, so their songs must be ordered
-    /// album by album — otherwise every album's "01" stacks at the top of the
-    /// group (which is exactly how this looked to the user).
+    /// album block by album block — otherwise every album's "01" stacks at the
+    /// top of the group (which is exactly how this looked to the user).
     private static func checkArtistGroups(_ store: LibraryStore) -> Bool {
         let previousMode = store.viewMode
         store.viewMode = .artists
@@ -1214,25 +1235,31 @@ enum SelfTest {
             guard tracks.count > 1 else { continue }
             checkedGroups += 1
             checkedTracks += tracks.count
-            var seenAlbums: Set<String> = []
-            for i in 1..<tracks.count {
-                let a = tracks[i - 1], b = tracks[i]
-                let album = a.album.localizedStandardCompare(b.album)
-                if album == .orderedSame {
-                    if a.discNumber != b.discNumber ? a.discNumber > b.discNumber : a.trackNumber > b.trackNumber {
-                        print("selftest: artist group \(group.album) out of track order at \(i)")
-                        return false
-                    }
+            var blocks: [[Track]] = []
+            for track in tracks {
+                if let last = blocks.last, last.first?.albumKey == track.albumKey {
+                    blocks[blocks.count - 1].append(track)
                 } else {
-                    if album == .orderedDescending {
-                        print("selftest: artist group \(group.album) albums out of order at \(i): \(a.album) → \(b.album)")
-                        return false
-                    }
-                    if seenAlbums.contains(b.album) {
-                        print("selftest: artist group \(group.album) album blocks interleaved at \(i): \(b.album)")
-                        return false
-                    }
-                    seenAlbums.insert(a.album)
+                    blocks.append([track])
+                }
+            }
+            var seenAlbums: Set<String> = []
+            for block in blocks {
+                guard let key = block.first?.albumKey, seenAlbums.insert(key).inserted else {
+                    print("selftest: artist group \(group.album) album blocks interleaved")
+                    return false
+                }
+            }
+            if blocks.count > 1 {
+                for i in 1..<blocks.count where !albumBlockOrdered(blocks[i - 1], blocks[i]) {
+                    print("selftest: artist group \(group.album) album order broken: \(blocks[i - 1].first?.album ?? "") → \(blocks[i].first?.album ?? "")")
+                    return false
+                }
+            }
+            for block in blocks where block.count > 1 {
+                for i in 1..<block.count where !trackOrdered(block[i - 1], block[i]) {
+                    print("selftest: artist group \(group.album) track order broken at \(i): \(describe(block[i - 1])) → \(describe(block[i]))")
+                    return false
                 }
             }
         }
@@ -1240,11 +1267,12 @@ enum SelfTest {
             print("selftest: no multi-track artist groups to check")
             return false
         }
-        print("selftest: \(checkedGroups) artist groups ordered album → disc → track (\(checkedTracks) tracks)")
+        print("selftest: \(checkedGroups) artist groups ordered album blocks (album artist → year desc → album) and disc → track inside each album (\(checkedTracks) tracks)")
         return true
     }
 
-    /// Clicking the `#` column must produce the same chain, flattened.
+    /// Clicking the `#` column must produce the same order as the grouped layout,
+    /// flattened.
     private static func checkColumnSort(_ store: LibraryStore) -> Bool {
         store.toggleSort(.trackNumber)
         defer { store.toggleSort(.trackNumber); store.toggleSort(.trackNumber) }
@@ -1260,11 +1288,12 @@ enum SelfTest {
             print("selftest: sorted rows are not flat (\(flat.count) vs \(store.filteredTracks.count))")
             return false
         }
-        for i in 1..<flat.count where !libraryOrdered(flat[i - 1], flat[i]) {
-            print("selftest: column sort broken at \(i): \(describe(flat[i - 1])) → \(describe(flat[i]))")
+        let grouped = store.groups.flatMap(\.tracks)
+        guard flat.map(\.id) == grouped.map(\.id) else {
+            print("selftest: column sort differs from grouped library order")
             return false
         }
-        print("selftest: # column sorted artist → album → disc → track over \(flat.count) tracks")
+        print("selftest: # column matches grouped order (album artist → year desc → album, disc → track) over \(flat.count) tracks")
         print("selftest: first 3 — \(flat.prefix(3).map(describe).joined(separator: " | "))")
         return true
     }
@@ -1273,9 +1302,12 @@ enum SelfTest {
     /// against a synthetic album instead of waiting for the right CD box set.
     private static func checkDiscOrder() -> Bool {
         let store = makeStore()
-        func make(_ title: String, _ disc: Int, _ track: Int, album: String = "Box Set") -> Track {
-            Track(title: title, artist: "Aimer", albumArtist: "Aimer", album: album,
-                  trackNumber: track, discNumber: disc)
+        func make(_ title: String, _ disc: Int, _ track: Int, album: String = "Box Set",
+                  year: Int = 0, albumArtist: String = "Aimer") -> Track {
+            var t = Track(title: title, artist: "Aimer", albumArtist: albumArtist, album: album,
+                          trackNumber: track, discNumber: disc)
+            t.year = year
+            return t
         }
         store.tracks = [
             make("L2", 2, 2), make("L1", 1, 2), make("R1", 1, 1, album: "Another"),
@@ -1289,20 +1321,68 @@ enum SelfTest {
             print("selftest: disc order wrong: \(order) want \(want)")
             return false
         }
-        print("selftest: multi-disc album ordered disc → track (\(order.joined(separator: " ")))")
+        // 专辑艺术家 → 年代降序（未知年份最后） → 专辑名 → Disc → Track
+        store.tracks = [
+            make("Y2015B", 1, 1, album: "Album B", year: 2015),
+            make("Y2015A", 1, 1, album: "Album A", year: 2015),
+            make("Y2010", 1, 1, album: "Zzz Old", year: 2010),
+            make("YNone", 1, 1, album: "Aaa Unknown", year: 0),
+            make("OtherArtist", 1, 1, album: "Album A", year: 2000, albumArtist: "B")
+        ]
+        let yearOrder = store.allVisibleTracks.map { "\(LibraryStore.libraryArtist($0))-\($0.year)-\($0.album)" }
+        let wantYears = ["Aimer-2015-Album A", "Aimer-2015-Album B", "Aimer-2010-Zzz Old",
+                         "Aimer-0-Aaa Unknown", "B-2000-Album A"]
+        guard yearOrder == wantYears else {
+            print("selftest: year order wrong: \(yearOrder) want \(wantYears)")
+            return false
+        }
+        // 同一张多碟专辑内，曲目自带的不同 year 标签不能打乱 Disc → Track
+        store.tracks = [
+            make("Disc2Newer", 2, 1, album: "Best Of", year: 2022),
+            make("Disc1OldT2", 1, 2, album: "Best Of", year: 2009),
+            make("Disc1OldT1", 1, 1, album: "Best Of", year: 2009)
+        ]
+        let mixed = store.allVisibleTracks.map { "\($0.discNumber)-\($0.trackNumber)" }
+        let wantMixed = ["1-1", "1-2", "2-1"]
+        guard mixed == wantMixed else {
+            print("selftest: mixed-year album track order wrong: \(mixed) want \(wantMixed)")
+            return false
+        }
+        guard store.groups.first?.year == 2022 else {
+            print("selftest: album year should use the newest track year (2022), got \(store.groups.first?.year ?? -1)")
+            return false
+        }
+        print("selftest: multi-disc album ordered disc → track; library ordered album artist → year desc → album")
         return true
     }
 
-    private static func libraryOrdered(_ a: Track, _ b: Track) -> Bool {
-        let artistA = LibraryStore.libraryArtist(a), artistB = LibraryStore.libraryArtist(b)
-        if artistA != artistB {
-            return artistA.localizedStandardCompare(artistB) != .orderedDescending
-        }
-        let album = a.album.localizedStandardCompare(b.album)
-        if album != .orderedSame { return album == .orderedAscending }
+    private static func trackOrdered(_ a: Track, _ b: Track) -> Bool {
         if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
         if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
         return a.title.localizedStandardCompare(b.title) != .orderedDescending
+    }
+
+    private static func albumYearOf(_ tracks: [Track]) -> Int {
+        tracks.reduce(0) { max($0, $1.year > 0 ? $1.year : 0) }
+    }
+
+    private static func albumGroupOrdered(_ a: AlbumGroup, _ b: AlbumGroup) -> Bool {
+        let artist = a.albumArtist.localizedStandardCompare(b.albumArtist)
+        if artist != .orderedSame { return artist == .orderedAscending }
+        let aKnown = a.year > 0, bKnown = b.year > 0
+        if aKnown != bKnown { return aKnown }
+        if aKnown, a.year != b.year { return a.year > b.year }
+        return a.album.localizedStandardCompare(b.album) != .orderedDescending
+    }
+
+    private static func albumBlockOrdered(_ a: [Track], _ b: [Track]) -> Bool {
+        guard let fa = a.first, let fb = b.first else { return true }
+        let artistA = LibraryStore.libraryArtist(fa), artistB = LibraryStore.libraryArtist(fb)
+        if artistA != artistB { return artistA.localizedStandardCompare(artistB) != .orderedDescending }
+        let ya = albumYearOf(a), yb = albumYearOf(b)
+        if (ya > 0) != (yb > 0) { return ya > 0 }
+        if ya > 0, ya != yb { return ya > yb }
+        return fa.album.localizedStandardCompare(fb.album) != .orderedDescending
     }
 
     private static func describe(_ t: Track) -> String {
@@ -1608,6 +1688,346 @@ enum SelfTest {
         return ok
     }
 
+    private static func checkLyricsParse() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-parse FAIL \(label)") }
+        }
+        // CRLF + 一行多时间 + 排序
+        guard let doc = LRC.parse("[00:10.00][01:20.00]hello\r\n[00:05.50]first\r\n", source: .sidecarLRC) else {
+            print("selftest: lyrics-parse FAIL parse returned nil")
+            return false
+        }
+        expect(doc.hasTimeline, "hasTimeline")
+        expect(doc.lines.count == 3, "line count \(doc.lines.count)")
+        expect(doc.lines[0].text == "first" && abs(doc.lines[0].time - 5.5) < 0.001, "sorted first")
+        expect(abs(doc.lines[1].time - 10) < 0.001 && doc.lines[1].text == "hello", "expanded tag 1")
+        expect(abs(doc.lines[2].time - 80) < 0.001 && doc.lines[2].text == "hello", "expanded tag 2")
+        // offset 正值提前
+        let off = LRC.parse("[offset:500]\n[00:10.00]a", source: .sidecarLRC)
+        expect(abs((off?.lines.first?.time ?? 0) - 9.5) < 0.001, "offset +500")
+        // ID 标签不变成歌词行
+        let meta = LRC.parse("[ti:Song]\n[ar:Artist]\n[00:01.00]line", source: .sidecarLRC)
+        expect(meta?.lines.count == 1 && meta?.lines.first?.text == "line", "id tags skipped")
+        // 网易云冒号毫秒 [00:21:99] -> 21.99
+        let fixed = LRC.parse("[00:21:99]x", source: .sidecarLRC)
+        expect(abs((fixed?.lines.first?.time ?? 0) - 21.99) < 0.001, "colon ms fix")
+        // 附件（翻译/行内时间）剥离
+        let att = LRC.parse("[00:03.00]hello【你好】<00:01,00:02>", source: .sidecarLRC)
+        expect(att?.lines.first?.text == "hello", "attachments stripped")
+        // 无时间轴纯文本
+        let plain = LRC.parse("line one\r\n\r\nline two", source: .demo)
+        expect(plain?.hasTimeline == false && plain?.lines.count == 2, "plain lines")
+        expect(plain?.lines.first?.time == 0, "plain time zero")
+        // 占位与空
+        expect(LRC.parse("[00:00.00]暂无歌词", source: .netEase(id: 1, title: "", artist: "")) == nil, "placeholder 暂无歌词")
+        expect(LRC.parse("[00:00.00] 作曲 : n-buna\n[00:05.00]纯音乐，请欣赏", source: .sidecarLRC) == nil, "placeholder pure music")
+        expect(LRC.parse("   \n  ", source: .sidecarLRC) == nil, "empty text")
+        expect(LRC.parse("", source: .sidecarLRC) == nil, "empty string")
+        // BOM UTF-8 解码
+        let bom = Data([0xEF, 0xBB, 0xBF]) + Data("[00:01.00]bom".utf8)
+        expect(LRC.decodeText(bom)?.contains("bom") == true, "utf8 bom decode")
+        // UTF-16 解码
+        let utf16 = "[00:02.00]wide".data(using: .utf16)!
+        expect(LRC.decodeText(utf16)?.contains("wide") == true, "utf16 decode")
+        // GB18030 解码
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let gbData = "[00:10.00]中文歌词".data(using: gb18030)!
+        expect(LRC.decodeText(gbData)?.contains("中文歌词") == true, "gb18030 decode")
+        return ok
+    }
+
+    private static func checkLyricsNetEaseDecode() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-netease FAIL \(label)") }
+        }
+        let searchJSON = #"{"result":{"songCount":1,"songs":[{"id":33418859,"name":"キズナ","artists":[{"id":1,"name":"Aimer"}],"album":{"id":2,"name":"DAWN"},"duration":296331,"fee":1,"alias":[],"transNames":["羁绊"]}]}}"#
+        let list = (try? NetEaseClient.decodeSearch(Data(searchJSON.utf8))) ?? []
+        expect(list.count == 1, "search count")
+        expect(list.first?.id == 33418859 && list.first?.title == "キズナ", "search title/id")
+        expect(list.first?.artist == "Aimer" && list.first?.album == "DAWN", "search artist/album")
+        expect(abs((list.first?.duration ?? 0) - 296.331) < 0.001, "search duration")
+        let empty = (try? NetEaseClient.decodeSearch(Data(#"{"result":{"songCount":0}}"#.utf8))) ?? []
+        expect(empty.isEmpty, "empty result decodes to []")
+        let noResult = (try? NetEaseClient.decodeSearch(Data(#"{"code":200}"#.utf8))) ?? []
+        expect(noResult.isEmpty, "missing result decodes to []")
+
+        let lyricJSON = #"{"lrc":{"version":1,"lyric":"[00:21.990] line one"},"tlyric":{"lyric":""},"code":200}"#
+        expect((try? NetEaseClient.decodeLyric(Data(lyricJSON.utf8))) == "[00:21.990] line one", "lyric text")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"code":200}"#.utf8))) == nil, "missing lrc -> nil")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00]暂无歌词"}}"#.utf8))) == nil, "placeholder -> nil")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00] 作曲 : n-buna\n[00:05.00]纯音乐，请欣赏"}}"#.utf8))) == nil, "pure music -> nil")
+        return ok
+    }
+
+    private static func checkLyricsRanking() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-ranking FAIL \(label)") }
+        }
+        let exact = NetEaseCandidate(id: 1, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296)
+        let sameTitleOtherArtist = NetEaseCandidate(id: 2, title: "キズナ", artist: "Someone", album: "X", duration: 250)
+        let liveLong = NetEaseCandidate(id: 3, title: "キズナ -Live ver.-", artist: "Aimer", album: "Live", duration: 120)
+        let unrelated = NetEaseCandidate(id: 4, title: "全然違う", artist: "Aimer", album: "DAWN", duration: 296)
+        let farDuration = NetEaseCandidate(id: 5, title: "キズナ", artist: "Aimer", album: "Y", duration: 200)
+        let rated = NetEaseRanking.rank([unrelated, liveLong, farDuration, sameTitleOtherArtist, exact],
+                                        title: "キズナ", artist: "Aimer", duration: 296.3)
+        expect(rated.first?.id == 1, "best is exact match, got \(rated.first?.id ?? -1)")
+        expect(NetEaseRanking.isConfident(exact, title: "キズナ", artist: "Aimer", duration: 296.3), "exact confident")
+        expect(!NetEaseRanking.isConfident(unrelated, title: "キズナ", artist: "Aimer", duration: 296.3), "unrelated rejected")
+        expect(!NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 296.3), "artist+duration mismatch rejected")
+        expect(NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 250.5), "title+duration ok")
+        expect(NetEaseRanking.isConfident(liveLong, title: "キズナ", artist: "Aimer", duration: 296.3), "title+artist ok despite duration")
+        // tie-break keeps input order
+        let a = NetEaseCandidate(id: 10, title: "Same", artist: "A", album: "", duration: 100)
+        let b = NetEaseCandidate(id: 11, title: "Same", artist: "A", album: "", duration: 100)
+        expect(NetEaseRanking.rank([a, b], title: "Same", artist: "A", duration: 100).map(\.id) == [10, 11], "stable tie order")
+        return ok
+    }
+
+    private static func checkLyricsLineIndex() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-index FAIL \(label)") }
+        }
+        let doc = LyricDocument(lines: [.init(time: 10, text: "a"), .init(time: 20, text: "b")],
+                                hasTimeline: true, source: .demo)
+        expect(doc.lineIndex(at: 9.99) == nil, "before first")
+        expect(doc.lineIndex(at: -1) == nil, "negative time")
+        expect(doc.lineIndex(at: 10) == 0, "exact first")
+        expect(doc.lineIndex(at: 15) == 0, "between")
+        expect(doc.lineIndex(at: 25) == 1, "after last")
+        let plain = LyricDocument(lines: [.init(time: 0, text: "x")], hasTimeline: false, source: .demo)
+        expect(plain.lineIndex(at: 5) == nil, "untimed nil")
+        // 1000 行二分定位
+        let many = LyricDocument(lines: (0..<1000).map { .init(time: TimeInterval($0 * 2), text: "l\($0)") },
+                                 hasTimeline: true, source: .demo)
+        expect(many.lineIndex(at: 0) == 0, "many first")
+        expect(many.lineIndex(at: 1001) == 500, "many mid")
+        expect(many.lineIndex(at: 5000) == 999, "many end")
+        return ok
+    }
+
+    private static func checkLyricsCache() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-cache FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-lyrics-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = LyricsCache(directory: dir)
+        let track = Track(title: "Song A", artist: "Artist A", albumArtist: "Artist A",
+                          album: "Album", duration: 200, url: URL(fileURLWithPath: "/tmp/music/a.flac"))
+        let key = LyricsCache.key(for: track)
+        expect(key.count == 32, "path key is 32 hex chars")
+        let auto = LyricCacheRecord(key: key, title: "Song A", artist: "Artist A", source: "netEase",
+                                    netEaseID: 42, manual: false, text: "[00:01.00]auto", updatedAt: Date())
+        cache.save(auto)
+        expect(cache.record(for: track, manualOnly: false)?.netEaseID == 42, "auto record round-trip")
+        expect(cache.record(for: track, manualOnly: true) == nil, "manualOnly skips auto")
+        // Same path, different song: the fingerprint mismatch must ignore the record.
+        var renamed = track
+        renamed.title = "Different Song"
+        expect(cache.record(for: renamed, manualOnly: false) == nil, "fingerprint mismatch ignored")
+        let manual = LyricCacheRecord(key: key, title: "Song A", artist: "Artist A", source: "netEase",
+                                      netEaseID: 43, manual: true, text: "[00:02.00]manual", updatedAt: Date())
+        cache.save(manual)
+        expect(cache.record(for: track, manualOnly: true)?.text == "[00:02.00]manual", "manual round-trip")
+        expect(cache.record(for: track, manualOnly: true)?.document()?.lines.first?.text == "manual", "record -> document")
+        // In-memory LRU capacity 3.
+        let mem = LyricsCache(directory: dir.appendingPathComponent("mem"), memoryLimit: 3)
+        for index in 0..<4 {
+            let t = Track(title: "T\(index)", artist: "A", albumArtist: "A", album: "B",
+                          url: URL(fileURLWithPath: "/tmp/music/t\(index).flac"))
+            mem.keep(LyricDocument(lines: [.init(time: 0, text: "doc\(index)")], hasTimeline: true, source: .demo), for: t)
+        }
+        let t0 = Track(title: "T0", artist: "A", albumArtist: "A", album: "B", url: URL(fileURLWithPath: "/tmp/music/t0.flac"))
+        let t3 = Track(title: "T3", artist: "A", albumArtist: "A", album: "B", url: URL(fileURLWithPath: "/tmp/music/t3.flac"))
+        expect(mem.memoryDocument(for: t0) == nil, "lru evicted oldest")
+        expect(mem.memoryDocument(for: t3)?.lines.first?.text == "doc3", "lru keeps newest")
+        // Negative marker and failure TTL.
+        cache.markNotFound(for: track)
+        expect(cache.isNotFound(track), "notFound marker")
+        let now = Date()
+        cache.markFailed(for: track, at: now)
+        expect(cache.recentFailure(for: track, now: now.addingTimeInterval(299)), "failure within TTL")
+        expect(!cache.recentFailure(for: track, now: now.addingTimeInterval(301)), "failure expired")
+        return ok
+    }
+
+    private static func checkLyricsSidecar() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-sidecar FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-sidecar-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let audio = dir.appendingPathComponent("01 Test.flac")
+        FileManager.default.createFile(atPath: audio.path, contents: Data())
+        let lrc = dir.appendingPathComponent("01 Test.lrc")
+        try? "[00:01.00]sidecar line".write(to: lrc, atomically: true, encoding: .utf8)
+        let doc = LyricsResolver.readSidecar(for: audio)
+        expect(doc?.hasTimeline == true && doc?.source == .sidecarLRC, "sidecar parsed")
+        expect(doc?.lines.first?.text == "sidecar line", "sidecar text")
+
+        let upperAudio = dir.appendingPathComponent("up.mp3")
+        FileManager.default.createFile(atPath: upperAudio.path, contents: Data())
+        let upperLrc = dir.appendingPathComponent("UP.LRC")
+        try? "[00:02.00]upper".write(to: upperLrc, atomically: true, encoding: .utf8)
+        expect(LyricsResolver.readSidecar(for: upperAudio)?.lines.first?.text == "upper", "case-insensitive .LRC")
+
+        let other = dir.appendingPathComponent("other.mp3")
+        FileManager.default.createFile(atPath: other.path, contents: Data())
+        expect(LyricsResolver.readSidecar(for: other) == nil, "no sidecar -> nil")
+
+        // 示例歌词：带时间轴与纯文本两种
+        var timed = Track(title: "きずな", artist: "Aimer", albumArtist: "Aimer", album: "DAWN")
+        timed.lyrics = ["[00:08.00] a", "[00:16.00] b"]
+        let timedDoc = LyricsResolver.demoDocument(for: timed)
+        expect(timedDoc?.hasTimeline == true && timedDoc?.source == .demo && timedDoc?.lines.count == 2, "demo timed")
+        var plain = timed
+        plain.lyrics = ["line one", "line two"]
+        let plainDoc = LyricsResolver.demoDocument(for: plain)
+        expect(plainDoc?.hasTimeline == false && plainDoc?.lines.count == 2, "demo plain")
+        var empty = timed
+        empty.lyrics = []
+        expect(LyricsResolver.demoDocument(for: empty) == nil, "demo empty -> nil")
+
+        // 内嵌歌词：空文件无标签，不应抛错/崩溃，返回 nil
+        let emptyMedia = dir.appendingPathComponent("empty.m4a")
+        FileManager.default.createFile(atPath: emptyMedia.path, contents: Data())
+        var done = false
+        var embedded: LyricDocument?
+        Task {
+            embedded = await LyricsResolver.readEmbedded(for: emptyMedia)
+            done = true
+        }
+        wait(until: { done }, timeout: 5)
+        expect(embedded == nil, "embedded on empty file -> nil")
+        return ok
+    }
+
+    /// Fake `LyricSearching` used to drive `LyricsController` deterministically:
+    /// it returns canned search results and lyric text, and counts calls so the
+    /// source-order and cache-short-circuit behaviour can be asserted.
+    private final class FakeLyricClient: LyricSearching, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _searchCalls = 0
+        private var _fetchCalls = 0
+        var searchCalls: Int { lock.lock(); defer { lock.unlock() }; return _searchCalls }
+        var fetchCalls: Int { lock.lock(); defer { lock.unlock() }; return _fetchCalls }
+        var results: [NetEaseCandidate] = []
+        var lyrics: [Int: String] = [:]
+        var searchDelay: TimeInterval = 0
+        var fetchDelay: TimeInterval = 0
+
+        func search(query: String, limit: Int) async throws -> [NetEaseCandidate] {
+            lock.lock(); _searchCalls += 1; let delay = searchDelay; let snapshot = results; lock.unlock()
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            return snapshot
+        }
+        func fetchLyric(id: Int) async throws -> String? {
+            lock.lock(); _fetchCalls += 1; let delay = fetchDelay; let snapshot = lyrics[id]; lock.unlock()
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            return snapshot
+        }
+    }
+
+    private static func checkLyricsController() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-controller FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-ctrl-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = LyricsCache(directory: dir)
+        let fake = FakeLyricClient()
+        let candidate = NetEaseCandidate(id: 42, title: "Test Song", artist: "Singer", album: "Album", duration: 200)
+        fake.results = [candidate]
+        fake.lyrics = [42: "[00:01.00]hello"]
+        var track = Track(title: "Test Song", artist: "Singer", albumArtist: "Singer", album: "Album", duration: 200)
+        track.lyrics = []
+
+        let controller = LyricsController(cache: cache, client: fake)
+        controller.trackChanged(track)
+        wait(until: { controller.status == .loaded }, timeout: 5)
+        expect(controller.document?.lines.first?.text == "hello", "auto online lyric loaded")
+        expect(fake.searchCalls == 1, "one search")
+        expect(cache.record(for: track, manualOnly: false) != nil, "auto record saved")
+
+        // 第二份控制器命中磁盘缓存，不再联网
+        let second = LyricsController(cache: cache, client: fake)
+        second.trackChanged(track)
+        wait(until: { second.status == .loaded }, timeout: 5)
+        expect(fake.searchCalls == 1, "disk cache avoids network")
+        expect(second.document?.lines.first?.text == "hello", "cache doc")
+
+        // 手动选择覆盖并持久化
+        fake.lyrics[43] = "[00:02.00]manual"
+        let chosen = NetEaseCandidate(id: 43, title: "Test Song", artist: "Singer", album: "Album", duration: 200)
+        Task { await controller.choose(chosen) }
+        wait(until: { controller.document?.lines.first?.text == "manual" }, timeout: 5)
+        expect(cache.record(for: track, manualOnly: true) != nil, "manual record saved")
+        let third = LyricsController(cache: cache, client: fake)
+        third.trackChanged(track)
+        wait(until: { third.status == .loaded }, timeout: 5)
+        expect(third.document?.lines.first?.text == "manual", "manual beats auto cache")
+        let callsBefore = fake.searchCalls
+        expect(callsBefore == 1, "manual load does not search")
+
+        // 快速切歌：慢请求的结果不得覆盖新曲目
+        let slow = FakeLyricClient()
+        slow.searchDelay = 0.4
+        let slowCandidate = NetEaseCandidate(id: 50, title: "Slow", artist: "S", album: "A", duration: 100)
+        let fastCandidate = NetEaseCandidate(id: 51, title: "Fast", artist: "S", album: "A", duration: 100)
+        slow.results = [slowCandidate]
+        slow.lyrics = [50: "[00:01.00]slow", 51: "[00:01.00]fast"]
+        let ctrl = LyricsController(cache: LyricsCache(directory: dir.appendingPathComponent("race")), client: slow)
+        var slowTrack = Track(title: "Slow", artist: "S", albumArtist: "S", album: "A", duration: 100)
+        slowTrack.lyrics = []
+        var fastTrack = Track(title: "Fast", artist: "S", albumArtist: "S", album: "A", duration: 100)
+        fastTrack.lyrics = []
+        ctrl.trackChanged(slowTrack)
+        wait(seconds: 0.05)
+        slow.results = [fastCandidate]
+        ctrl.trackChanged(fastTrack)
+        wait(until: { ctrl.status == .loaded }, timeout: 5)
+        wait(seconds: 0.5)
+        expect(ctrl.document?.lines.first?.text == "fast", "stale slow response ignored, got \(ctrl.document?.lines.first?.text ?? "nil")")
+
+        // 手动选择时切歌：`choose` 的慢结果不得覆盖新曲目，也不得保存旧曲目的手动记录
+        let chooseFake = FakeLyricClient()
+        chooseFake.fetchDelay = 0.4
+        let chooseCache = LyricsCache(directory: dir.appendingPathComponent("choose-race"))
+        let staleCandidate = NetEaseCandidate(id: 60, title: "Alpha", artist: "A", album: "A", duration: 100)
+        chooseFake.lyrics = [60: "[00:01.00]stale"]
+        let chooseCtrl = LyricsController(cache: chooseCache, client: chooseFake)
+        var alphaTrack = Track(title: "Alpha", artist: "A", albumArtist: "A", album: "A", duration: 100)
+        alphaTrack.lyrics = []
+        var betaTrack = Track(title: "Beta", artist: "B", albumArtist: "B", album: "B", duration: 100)
+        betaTrack.lyrics = []
+        chooseCtrl.trackChanged(alphaTrack)
+        let fetchesBeforeChoose = chooseFake.fetchCalls
+        Task { await chooseCtrl.choose(staleCandidate) }
+        // 等 `choose` 捕获到 Alpha 并开始慢取词（fetchCalls 递增），再切到 Beta。
+        wait(until: { chooseFake.fetchCalls == fetchesBeforeChoose + 1 }, timeout: 5)
+        chooseCtrl.trackChanged(betaTrack)
+        wait(until: { chooseCtrl.status == .empty }, timeout: 5)
+        wait(seconds: 0.5)
+        expect(chooseCtrl.activeTrack?.id == betaTrack.id, "active track is Beta after switch")
+        expect(chooseCtrl.document?.lines.first?.text != "stale", "stale manual lyric must not leak onto Beta")
+        expect(chooseCtrl.document == nil, "Beta resolves to no lyric (empty)")
+        expect(chooseCache.record(for: alphaTrack, manualOnly: true) == nil, "no manual record saved for Alpha")
+        return ok
+    }
+
     // MARK: - Run-loop plumbing
 
     /// Pumps the run loop until `value` has been stable for `quiet` seconds, so a
@@ -1628,6 +2048,128 @@ enum SelfTest {
                 return
             }
         }
+    }
+
+    private static func checkAppearanceLyricsFont() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyricsfont FAIL \(label)") }
+        }
+        let suiteName = "local.aria.music.selftest.font.\(UUID().uuidString)"
+        guard let suite = UserDefaults(suiteName: suiteName) else {
+            print("selftest: lyricsfont FAIL no suite")
+            return false
+        }
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let settings = AppearanceSettings(defaults: suite)
+        expect(abs(settings.lyricsFontSize - 10.5) < 0.001, "default 10.5")
+        settings.lyricsFontSize = 30
+        expect(abs(settings.lyricsFontSize - 20) < 0.001, "clamp high 20")
+        settings.lyricsFontSize = 2
+        expect(abs(settings.lyricsFontSize - 8) < 0.001, "clamp low 8")
+        settings.lyricsFontSize = 15
+        let reloaded = AppearanceSettings(defaults: suite)
+        expect(abs(reloaded.lyricsFontSize - 15) < 0.001, "persisted 15")
+
+        let overrideName = "local.aria.music.selftest.font.override.\(UUID().uuidString)"
+        guard let overrideSuite = UserDefaults(suiteName: overrideName) else {
+            print("selftest: lyricsfont FAIL no override suite")
+            return false
+        }
+        defer { overrideSuite.removePersistentDomain(forName: overrideName) }
+        let overridden = AppearanceSettings(defaults: overrideSuite)
+        overridden.applyLaunchOverrides(arguments: ["Music", "--lyrics-font-size", "18"])
+        expect(abs(overridden.lyricsFontSize - 18) < 0.001, "launch override 18")
+        expect(abs(AppearanceSettings(defaults: overrideSuite).lyricsFontSize - 10.5) < 0.001,
+               "override not persisted")
+        return ok
+    }
+
+    private static func checkPlayingSelection() -> Bool {
+        let store = makeStore()
+        let a = Track(title: "First", artist: "A", albumArtist: "A", album: "Album",
+                      trackNumber: 1, duration: 30)
+        let b = Track(title: "Second", artist: "A", albumArtist: "A", album: "Album",
+                      trackNumber: 2, duration: 30)
+        store.tracks = [a, b]
+        let player = PlayerEngine(defaults: playerDefaults)
+        player.playMode = .repeatAll
+        player.onTrackStarted = { track in store.trackDidStart(track) }
+        store.selectedTrackID = b.id
+
+        player.play(a, in: [a, b])
+        guard store.selectedTrackID == a.id else {
+            print("selftest: playing selection FAIL start did not select playing track")
+            return false
+        }
+        player.next()
+        guard store.selectedTrackID == b.id else {
+            print("selftest: playing selection FAIL next did not select new track")
+            return false
+        }
+        store.selectedTrackID = a.id
+        player.next()
+        guard store.selectedTrackID == a.id else {
+            print("selftest: playing selection FAIL wrap did not select playing track")
+            return false
+        }
+        guard (store.track(id: a.id)?.playCount ?? 0) >= 2 else {
+            print("selftest: playing selection FAIL play count did not follow starts")
+            return false
+        }
+        player.stop()
+        return true
+    }
+
+    private static func checkSpectrumPhysics() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: spectrum-physics FAIL \(label)") }
+        }
+        let model = SpectrumMeterModel()
+        let cols = SpectrumAnalyzer.bandCount
+        var targets = [CGFloat](repeating: 0, count: cols)
+        var now = Date(timeIntervalSinceReferenceDate: 1000)
+
+        // 首帧直接采用目标
+        targets[0] = 1
+        model.advance(now: now, targets: targets)
+        expect(abs(model.levels[0] - 1) < 0.001, "first frame adopts target")
+        expect(abs(model.peaks[0] - 1) < 0.001, "first frame peak")
+
+        // release：50ms 后仍在 0.75...0.95 之间
+        targets[0] = 0
+        now = now.addingTimeInterval(0.05)
+        model.advance(now: now, targets: targets)
+        let after50ms = model.levels[0]
+        expect(after50ms > 0.75 && after50ms < 0.95, "release 50ms got \(after50ms)")
+        expect(abs(model.peaks[0] - 1) < 0.001, "peak holds at top")
+
+        // 以 60fps 再走 45 帧（共约 0.8s），峰值应已开始下落但仍高于柱高
+        for _ in 0..<45 {
+            now = now.addingTimeInterval(1.0 / 60.0)
+            model.advance(now: now, targets: targets)
+        }
+        expect(model.peaks[0] < 0.999 && model.peaks[0] > model.levels[0], "peak falls after hold")
+
+        // dt 钳制：10s 跳跃等同于 0.05s 一步，结果保持有效
+        now = now.addingTimeInterval(10)
+        model.advance(now: now, targets: targets)
+        expect(model.levels[0] >= 0 && model.levels[0] < 0.2, "clamped large step decays")
+        expect(model.peaks[0] >= model.levels[0], "peak never below level")
+
+        // attack：从 0 开始 50ms 后快速上升
+        model.reset()
+        var t = Date(timeIntervalSinceReferenceDate: 2000)
+        model.advance(now: t, targets: targets)   // targets[0] == 0
+        targets[0] = 1
+        t = t.addingTimeInterval(0.05)
+        model.advance(now: t, targets: targets)
+        expect(model.levels[0] > 0.85, "attack fast within 50ms got \(model.levels[0])")
+
+        model.reset()
+        expect(model.levels.allSatisfy { $0 == 0 } && model.peaks.allSatisfy { $0 == 0 }, "reset zeroes meter")
+        return ok
     }
 
     private static func wait(until condition: () -> Bool, timeout: TimeInterval) {

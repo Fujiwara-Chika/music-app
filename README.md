@@ -1,4 +1,4 @@
-# 音乐 — 极简音乐播放器
+# Nocturne — 极简音乐播放器
 
 一个为 macOS 写的**极简音乐播放器**，灵感来自 **Foobar2000**（dream7180 的美化版皮肤）。
 
@@ -18,13 +18,13 @@
 | 播放 | AVAudioPlayer 真播；进度拖动、上/下一首、停止、顺序/列表循环/单曲循环/随机、音量（默认 100%，上限 100%） |
 | 会话 | 退出记住曲目与播放位置，重开接着放；音量与播放模式各自持久化 |
 | 队列 | 播放列表（新建/添加曲目/删除）、跟随播放自动滚动、定位到当前播放 |
-| 显示 | 配色跟随封面、背景模糊与透明度滑块（各层表面半透明，背后是那张模糊封面）、真实频谱 |
+| 显示 | 配色跟随封面、背景模糊与透明度滑块（各层表面半透明，背后是那张模糊封面）、歌词字号滑块（8–20pt）、真实频谱 |
+| 歌词 | 同名 `.lrc` → 内嵌标签 → 网易云在线自动获取并缓存；逐行高亮、自动居中滚动、点击行跳转进度；菜单「歌词 → 搜索歌词…」（`⇧⌘L`）手动换词（手选优先并持久化） |
 | 交互 | 星级评分、勾选、右键菜单、拖放窗口、空格播放/暂停、系统媒体键（F7/F8/F9）与 Control Center、菜单项（`⌘O` / `⌘R` / `⌘→` / `⇧⌘M`） |
-| 工程 | 34 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
+| 工程 | 44 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
 
 ## 还没做的
 
-- **歌词展示（待补充）**：右侧面板现在能显示歌词，但只有内置示例库带歌词；**真实文件的歌词还没接**——既没读 `.lrc` 同名文件，也没读内嵌歌词，更没有逐行高亮/滚动。这是下一项要补的。
 - 没有播放列表导入导出（`.m3u`）、没有 AirPlay、没有全局媒体键与「正在播放」控制中心集成。
 
 ![参考图](Assets/reference-ui.png)
@@ -41,17 +41,17 @@
 
 ```bash
 ./build.sh                 # swift build -c release + 组装 .app
-open build/音乐.app
+open build/Nocturne.app
 ```
 
-`build.sh` 会生成 `build/音乐.app`（ad-hoc 签名，可直接双击运行，图标见 `Resources/AppIcon.icns`）。
+`build.sh` 会生成 `build/Nocturne.app`（ad-hoc 签名，可直接双击运行，图标见 `Resources/AppIcon.icns`）。改名为 Nocturne 后 bundle id（`local.aria.music`）与缓存目录保持不变，原有资料库缓存、统计、设置和歌词缓存都能继续使用。
 
 应用图标：原图在 `Assets/appicon-source-mockup.jpg`（一张带有「Music Player」版式的效果图），由 `tools/make-appicon.py` 排版成 `Resources/AppIcon.icns`。效果图里的图标带拍摄背景和投影，脚本用超椭圆（n=5）沿图标的圆角边缘切开、抠掉背景，再按 macOS 图标网格把圆角矩形重排到画布 **83%**（系统 App 实测 82.8%），最后生成 16/32/64/128/256/512/1024 共 10 个尺寸——缩放走预乘 alpha，小尺寸不会出现白边。用效果图里的图标时只要给一条命令：`python3 tools/make-appicon.py 效果图.jpg --crop x,y,边长`。
 
 ## 打包成 DMG
 
 ```bash
-./tools/make-dmg.sh          # → build/音乐-<版本>.dmg（约 4 MB）
+./tools/make-dmg.sh          # → build/Nocturne-<版本>.dmg（约 4 MB）
 ```
 
 - **只出 arm64**：`swift build -c release` 的默认目标就是本机架构，`lipo -info` 只会看到 `arm64`。这个项目不做 Intel 兼容，也不接受 universal 二进制。
@@ -80,9 +80,19 @@ open build/音乐.app
 - **播放**：AVAudioPlayer 播放真实文件，示例曲目用模拟时钟；支持进度拖动、音量拖动、随机、循环（off / all / one）。
 - **播放历史 / 最常播放**：按播放次数自动排序，`notePlay` 在开始播放时累计。
 - **评分与勾选**：右侧面板点星修改评分，表格状态列可勾选曲目。
-- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 34 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
+- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 44 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
 - **原生窗口外框**：用系统红绿灯、`Picker(.segmented)` 视图切换、标准下拉菜单与 SF Symbols 工具栏按钮，窗口标题栏透明、内容延伸到顶部；**拖动窗口只在顶栏中间那块空白处**（见下）。
 - **自绘矢量图标（仅底部播放控制）**：上一首 / 播放 / 下一首 / 停止 / 播放模式仍用 SwiftUI `Canvas` 按参考图手写路径绘制（`Views/SkinIcons.swift`，约 170 行），线宽随缩放保持恒定，配合参考图里 32pt 圆环、3px 轨道的规格。
+
+## 歌词
+
+右侧面板频谱上方显示歌词，来源按顺序：手动记录 → 示例曲目 → 同名 `.lrc` → 内嵌标签 → 自动在线磁盘缓存 → 联网。
+
+- **在线来源**：用网易云公开接口（`api/search/get/web` 搜索、`api/song/lyric` 取词），无第三方依赖、不登录。只发歌名/艺术家查询词和歌曲 id，不发文件路径或用户信息；候选要过标题/艺术家/时长的置信门槛，最多试 3 个。
+- **缓存**：取到的歌词缓存到 `~/Library/Application Support/local.aria.music/lyrics/`（随 `MUSIC_CACHE_DIR` 覆盖走），带标题/艺术家指纹，曲目不变时直接命中，不再联网。
+- **离线回退**：断网或取词失败时回退本地来源（同名 `.lrc` / 内嵌标签），找不到就在面板显示「暂无歌词」，不弹窗、不阻塞播放，失败 5 分钟内不重试。
+- **手动换词**：菜单「歌词 → 搜索歌词…」（`⇧⌘L`）打开搜索面板，预填当前歌名+艺术家并自动搜索，点候选即取词应用；手动选择写入手动记录，下次优先于自动来源。
+- **字号**：顶栏「⋯」→「歌词字号」滑块（8–20 pt，默认 10.5 pt，当前行 +1 pt semibold），实时生效并记住设置；`--lyrics-font-size` 启动参数仅作用于本次启动。
 
 ## 顶栏都做什么
 
@@ -94,7 +104,7 @@ open build/音乐.app
 | 左 | 分段控件（5 段） | 播放列表 / 艺术家 / 专辑 / 流派 / 播放统计；切到「历史记录」「最常播放」时五段都不选中 |
 | 中 | 资料库来源菜单 | 显示当前来源（如 `Plex`），菜单里是导入文件夹…（⌘O）/ 载入示例资料库 / 移除已导入的资料库 |
 | 右 | ♪ 定位到当前播放 | 选中正在播放的曲目并把它滚到可视区 |
-| 右 | ⋯ | 背景模糊 / 背景透明度滑块、背景是否用封面、跟随播放滚动 |
+| 右 | ⋯ | 背景模糊 / 背景透明度 / 歌词字号滑块、背景是否用封面、跟随播放滚动 |
 
 ## 键盘与系统媒体控制
 
@@ -126,9 +136,9 @@ open build/音乐.app
 - 连按 ⌘→ 只弹最后一条（220ms 去抖）。恢复会话打开就停在暂停状态的「正在播放」那首不弹；空资料库启动后用户点的第一首会正常弹（是否播放由 `isPlaying` 判定，而不是「是不是启动后第一首」）。`--autoplay` 截图路径不出横幅。
 - **通知中心只保留最新一条**：每条通知用**独立** identifier（`now-playing.<序号>`），先按 identifier 删掉上一条再 `add` 新的。不用固定 identifier 是因为「同 id 再 add」会被系统当成 *update*、前台不弹横幅；独立 id 保证一定弹，而「只留一条」由删除上一条保证。启动时 `attach()` 一次性 `removeAllDeliveredNotifications()` 清掉上次残留。
 - `⋯` 面板底部有「切歌时显示通知」开关（`appearance.notifyOnTrackChange`，默认开）。
-- 诊断：`open build/音乐.app --args --notify-test` 会打印 `authorization` / `alertStyle` / `add` 结果，用两个不同 id 连发两条（发第二条前按 id 删掉第一条）后断言 `delivered=1`（只留最新那条），用来区分「系统拒收」和「我们没发」；`--notify-count` 只读，打印当前通知中心里有几条、标题是什么。
+- 诊断：`open build/Nocturne.app --args --notify-test` 会打印 `authorization` / `alertStyle` / `add` 结果，用两个不同 id 连发两条（发第二条前按 id 删掉第一条）后断言 `delivered=1`（只留最新那条），用来区分「系统拒收」和「我们没发」；`--notify-count` 只读，打印当前通知中心里有几条、标题是什么。
 - 无窗口自检 `--self-test` 里的 `schedulenotify` 项直接驱动调度：用 `onAnnounce` 钩子替代真实投递，断言「恢复会话暂停态不弹」「空库首播会弹」「同曲重复不重弹」「快速切歌只弹最后一首」。
-- 验证陷阱：前台横幅**只在通过 LaunchServices 启动时出现**（`open build/音乐.app` 或双击）；直接跑 `build/音乐.app/Contents/MacOS/Music` 会调用委托的 `willPresent`，但系统不弹。排查「为什么没横幅」要先用 `open` 启动。
+- 验证陷阱：前台横幅**只在通过 LaunchServices 启动时出现**（`open build/Nocturne.app` 或双击）；直接跑 `build/Nocturne.app/Contents/MacOS/Music` 会调用委托的 `willPresent`，但系统不弹。排查「为什么没横幅」要先用 `open` 启动。
 
 ## 播放模式
 
@@ -146,7 +156,7 @@ open build/音乐.app
 - 菜单栏「播放 → 播放模式」里有同样的四项（带勾），`⇧⌘M` 直接切换。
 - 模式选择记在 `UserDefaults`（`player.playMode`），重开 App 还是上次那个。
 - **一首播完自动接下一首**：由 `AVAudioPlayerDelegate.audioPlayerDidFinishPlaying` 触发（不是靠比较播放进度——`AVAudioPlayer` 放完会把 `currentTime` 归零，靠进度判断会永远等不到），`endHandled` 闸门保证一次结束只换一次曲，手动暂停不会被误判成播完。
-- 顺序 / 列表循环 / 随机下切歌时，表格会自动滚动到新的播放行（「跟随播放滚动」可关）；选中行不跟着跳，方便你继续翻列表。
+- 顺序 / 列表循环 / 随机下切歌时，选中行自动切到正在播放的曲目，并按「跟随播放滚动」滚动到它（关掉开关只停滚动，选中行照样跟随）。手动点选别的行可临时移开，下一首开始又会回到正在播放。
 
 ## 参考实现（foobox / foobar2000）规格
 
@@ -195,9 +205,11 @@ open build/音乐.app
 
 右下角的 **LED 频谱是真正对音频做分析得到的**，不是装饰动画：
 
-- 每秒 30 次，从**当前播放位置**读 2048 个采样（同一个文件、同一帧），加 Hann 窗后用 vDSP 做实数 FFT。
+- 每秒约 30 次，从**当前播放位置**读 2048 个采样（同一个文件、同一帧），加 Hann 窗后用 vDSP 做实数 FFT。
 - 1024 个频点按**对数**折叠成 56 个频段（40 Hz – 16 kHz，与音乐的听感刻度一致，不是线性均分）。
-- 每个频段取峰值转 dB，映射到 0…1（-72 dB 为底、-20 dB 为顶，另加 8 dB 高频倾斜补偿），再做「快攻慢放」平滑 —— 和硬件电平表的观感一致。
+- 每个频段取峰值转 dB，映射到 0…1（-72 dB 为底、-20 dB 为顶，另加 8 dB 高频倾斜补偿）。
+- 分析只产出原始目标；显示层用 `TimelineView(.animation)` 跟随屏幕刷新（约 60 fps），每帧按 `dt` 做时间型「快攻慢放」（attack 0.018s、release 0.24s）与峰值弹道（保持 0.7s 后加速下落），再按行批量绘制 LED 小格。
+- 暂停或窗口被遮挡时显示循环停止刷新，静置不空转。
 - 56 根柱子按格子的绝对高度着色（teal → 绿 → 黄绿 → 琥珀），柱顶保留峰值小格。
 - 内置示例库没有音频文件，所以示例曲目下频谱**保持静止**，不再拿一条假曲线糊弄。真实曲目才会动。
 - 自检里用 440 Hz 与 6 kHz 正弦验证落点：440 Hz → 第 22 频段（444 Hz），6 kHz → 第 46 频段（5.8 kHz），静音输入全部归零。
@@ -205,7 +217,7 @@ open build/音乐.app
 
 ![相隔 0.4 秒的两帧频谱](Assets/spectrum-live.png)
 
-性能：分析跑在串行后台队列上、每秒 20 次，进度与电平分别放在独立的 `ObservableObject`（`ProgressClock` / `SpectrumBands` / `PlaybackCursor`）里，只有播放条和频谱条订阅高频更新；实测播放 256 kbps m4a 时整进程 CPU ≈14%（早前把它挂在 `PlayerEngine` 的 `@Published` 上、整窗 30 Hz 重绘时是 52.8%），静置为 0%。
+性能：分析跑在串行后台队列上、每秒约 30 次，只把原始目标写入主线程；进度与频谱状态分别放在独立的 `ObservableObject`（`ProgressClock` / `SpectrumBands` / `PlaybackCursor`）里，频谱的 60 fps 刷新只发生在 `SpectrumView` 内部的 `TimelineView`，暂停/遮挡时停止；静置为 0%。
 
 ## 多碟专辑：音轨号与顺序
 
@@ -213,7 +225,7 @@ open build/音乐.app
 
 - **根因**：iTunes 的 `trkn` / `disk` 是**二进制** atom（保留 2 字节 + 大端 UInt16 的「值、总数」），`AVMetadataItem` 不给它 `stringValue`。原来按字符串读，读到的永远是 nil，于是全部退回「碟 1、第 1 首」。
 - **修法**：按二进制解析这两个 atom（`trck` / `tpos` 这种 ID3 风格字符串也还兼容）；文件名里的 `01 11 - 标题` 也按「碟号 + 音轨号」解释（`01 - 标题` 仍当作普通音轨号）。
-- **显示**：专辑有多张碟时，`#` 列写成 `2-03`；单碟专辑仍是 `03`。排序键一直是「艺人 → 专辑 → 碟号 → 音轨号」，所以三张碟按 1、2、3 依次排下来。
+- **显示**：专辑有多张碟时，`#` 列写成 `2-03`；单碟专辑仍是 `03`。排序键是「专辑艺术家（空则用艺术家）→ 年代降序（未知年份排最后）→ 专辑名 → 碟号 → 音轨号」，所以三张碟按 1、2、3 依次排下来。
 - 缓存版本升到 2：旧缓存里存的碟号/音轨号是错的，升级后首次启动会自动重扫一次（不改变你已导入的文件夹与统计）。旧版本的缓存文件仍然会被读取——缺的字段都是可选的——所以升级不会把播放记录和歌单清零。
 
 ## 背景通透度与模糊
@@ -232,7 +244,7 @@ open build/音乐.app
 - 封面透得越多越需要压暗，否则亮色唱片封面上文字会糊：背景层的黑色遮罩由固定 22% 改成 `0.22 + (1 - 透明度) × 0.45`。
 - 窗口本身还是不透明窗口：透出来的是**窗口内**那张模糊封面，桌面不会透进来。想连桌面一起透，需要把窗口改成 `isOpaque = false` 并去掉 `WindowGroup` 的不透明底色（这一版没做，因为封面的模糊层本身就是为了当背景用的）。
 - 封面是异步解码的，背景层自己持有 `@State`，封面到了会补上，不会一直空白。
-- 命令行也能直接钉住某个观感，方便截图/复现：`open build/音乐.app --args --opacity 0.8 --blur 50`。这类开关**只作用于本次启动**，不会写回 `UserDefaults`（早期版本会，导致截图脚本顺手改了你的滑块）。
+- 命令行也能直接钉住某个观感，方便截图/复现：`open build/Nocturne.app --args --opacity 0.8 --blur 50`。这类开关**只作用于本次启动**，不会写回 `UserDefaults`（早期版本会，导致截图脚本顺手改了你的滑块）。
 
 ## 三栏与列宽
 
@@ -261,8 +273,8 @@ open build/音乐.app
 顶部测的时候两者 CPU 都是 24–29%，看不出差别——差别只在深度上出现。所以默认换成了 NSTableView，`--swiftui-table` 可以切回旧实现对照：
 
 ```bash
-open build/音乐.app --args --swiftui-table        # 旧容器
-open build/音乐.app --args --scroll-fraction 0.5  # 调试：直接跳到列表 50% 处
+open build/Nocturne.app --args --swiftui-table        # 旧容器
+open build/Nocturne.app --args --scroll-fraction 0.5  # 调试：直接跳到列表 50% 处
 ```
 
 那条路上踩到的两个坑（已修）：view-based `NSTableView` 的 `scrollRowToVisible` 对自定义行高无效，改成手动 `contentView.scroll(to:)`；行视图用 `.task` 各自取缩略图，封面解码完成只重绘那一行，不再触发整表重建。
@@ -340,7 +352,7 @@ selftest: derived cache — memoised=true selection-stable=true rebuild-once=tru
 **测量方法**（可复现）
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music &          # 先让 App 跑起来
+./build/Nocturne.app/Contents/MacOS/Music &          # 先让 App 跑起来
 ./tools/scroll 900 400 8 300 10 &                # 合成 300 次滚轮事件
 sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread 的 idle/busy
 ```
@@ -369,7 +381,7 @@ sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread
 四件事：
 
 1. **`TransportBar` 不再观察 `clock`。** 原来它的 `body` 读 `player.elapsedText` / `progressFraction`，于是每一次 tick 都把整条底栏（按钮、播放模式菜单、带阴影的音量滑块）重建一遍。现在时间文本 + 进度条拆成 `TransportProgress` 单独重绘，只碰那两个视图。
-2. **频谱 20 → 12 Hz。** 20 Hz 实测多花 ~5%，12 Hz 约 2%，再降到 8 Hz 没有可测收益——LED 表就这么点像素，12 是视觉不变的临界点。
+2. **频谱分析 30 Hz + 显示 60 fps。** 早期把分析降到 12 Hz 只是缓解主线程重绘；当前版本分析保持约 30 Hz 原始目标、显示端用 60 fps 时间型弹道平滑，并把每帧上千次逐格绘制改成按行批量 `Path` 填充。
 3. **分析器块读取。** 原来每一帧都 `file.framePosition = playhead` 再读 2048 帧，AAC 每次 seek 都要重新解包。现在一次解码半秒（`AVAudioPCMBuffer` 复用），约 6 帧请求共用一块，只有跳转（拖进度/切歌/反向跳）才重新填窗。解码开销降约一个数量级，也和播放解码器争得少了。自检里有一条守着它：`spectrum block reuse — bands=[22,22,…] stable=true`（同一 440Hz 音调在各偏移处、包括一次反向跳转，都落在同一个 band）。
 4. **窗口被遮挡 / App 隐藏时不再重画。** `PlayerEngine.uiIsVisible` 由 `NSWindow.didChangeOcclusionStateNotification` 驱动；隐藏时 `tick` 仍然持久化播放位置，但跳过进度/频谱发布与 FFT。后台听歌就是这样用的。
 
@@ -377,7 +389,7 @@ sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread
 
 ```bash
 mkdir -p /tmp/mmusic /tmp/mcache && cp 某目录/*.m4a /tmp/mmusic/
-MUSIC_CACHE_DIR=/tmp/mcache ./build/音乐.app/Contents/MacOS/Music --import /tmp/mmusic --autoplay 30 &
+MUSIC_CACHE_DIR=/tmp/mcache ./build/Nocturne.app/Contents/MacOS/Music --import /tmp/mmusic --autoplay 30 &
 top -l 10 -s 1 -pid $(pgrep -f 'MacOS/Music --import') -stats pid,cpu
 ```
 
@@ -398,15 +410,16 @@ top -l 10 -s 1 -pid $(pgrep -f 'MacOS/Music --import') -stats pid,cpu
 
 | 列 | 排序键 | 次键 |
 | --- | --- | --- |
-| `#`（音轨编号） | 艺人 → 专辑 → 光盘号 → 音轨号 | 标题 |
+| `#`（音轨编号） | 专辑艺术家 → 年代降序 → 专辑名 → 光盘号 → 音轨号 | 标题 |
 | 标题 | 标题 | 艺术家 |
 | 专辑 | 专辑名 | 碟号 → 曲目号 |
 | 艺术家 | 艺术家 | 专辑 |
 | 专辑艺术家 | 专辑艺术家 | 专辑 |
 | 流派 | 流派 | 艺术家 |
 
-- 默认（不点任何列头）的专辑分组顺序本身就是 **艺人 → 专辑**，组内按 **光盘号 → 音轨号**；点 `#` 只是把同一顺序摊平成一个列表。
-- 艺术家 / 流派视图里一个分组会跨很多张专辑，所以组内顺序是 **专辑 → 光盘号 → 音轨号**：每张专辑的曲目连在一起，不会出现「所有专辑的第 1 首堆在最上面」。
+- 默认（不点任何列头）的专辑分组顺序是 **专辑艺术家 → 年代降序（未知年份排最后）→ 专辑名**，组内按 **光盘号 → 音轨号**；点 `#` 只是把同一顺序摊平成一个列表。「专辑」视图的专辑头同样按此顺序。
+- 排序以 **专辑** 为单位：同专辑内部只按 **光盘号 → 音轨号**，合辑里每首曲子的 year 标签不同也不会打乱专辑内顺序（专辑年代取该专辑曲目中最新的正年份）。
+- 艺术家 / 流派视图里一个分组会跨很多张专辑，所以组内顺序是 **专辑艺术家 → 年代降序 → 专辑名 → 光盘号 → 音轨号**：每张专辑的曲目连在一起，不会出现「所有专辑的第 1 首堆在最上面」。
 - 同一个列头点三下循环：升序（▲）→ 降序（▼）→ 恢复「按专辑分组」的原始排法。当前排序列会加粗并显示三角。
 - 一旦按列排序，表格会从「专辑头 + 曲目行」的分组布局切成一张扁平列表——分组只在按专辑排序时才有意义；切回第三下就恢复分组。
 - 空值（没有流派、没有专辑艺术家、曲目号为 0）在任何方向下都沉到最底部，不会因为升序而冒到最前面。
@@ -464,7 +477,7 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 ### 无窗口自检
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music --self-test [音乐文件夹]
+./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]
 ```
 
 不开窗口，直接跑「扫描 → 读内嵌封面 → 播放 → 暂停」并打印报告，用于验证真实文件链路。默认扫描 `~/Music/Plex`，实测 **5,806 首 / 1,020 张专辑 / 1,019 张内嵌封面**，播放与暂停均通过。
@@ -474,8 +487,8 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 ### 离屏渲染图标 / transport
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music --render-icons /tmp/modes.png
-./build/音乐.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2   # 2 = 单曲循环
+./build/Nocturne.app/Contents/MacOS/Music --render-icons /tmp/modes.png
+./build/Nocturne.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2   # 2 = 单曲循环
 ```
 
 不打开窗口，用 `ImageRenderer` 把播放模式的四个图标、或整条 transport（可指定模式 0–3）渲染成 PNG。改图标形状时靠它核对，不用抢占屏幕。
@@ -485,7 +498,7 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 `--autoplay [秒数]` 启动时会让示例曲目「キズナ」自动播放（可选先跳到第 N 秒），便于截出与参考图一致的播放中状态（含频谱）：
 
 ```bash
-open build/音乐.app --args --autoplay 20
+open build/Nocturne.app --args --autoplay 20
 MUSIC_AUTOPLAY=20 ./tools/shot.sh Assets/shot-playing.png   # 或直接出图
 ```
 

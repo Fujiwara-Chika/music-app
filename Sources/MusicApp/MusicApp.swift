@@ -6,12 +6,17 @@ struct MusicAppMain: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore(defaults: LaunchSession.defaults)
     @StateObject private var player = PlayerEngine(defaults: LaunchSession.defaults)
+    @StateObject private var lyrics = LyricsController(cache: LyricsCache(directory: SnapshotWriter.defaultDirectory.appendingPathComponent("lyrics", isDirectory: true)))
+
+    /// What the window shows: the playing track, or the selected row when idle.
+    /// (The Task 7 lyrics menu acts on this.)
+    private var displayedTrack: Track? { player.currentTrack ?? store.selectedTrack }
 
     init() {
-        // `音乐 --self-test [folder]` verifies scanning + playback without a window.
+        // `Nocturne --self-test [folder]` verifies scanning + playback without a window.
         SelfTest.runIfRequested()
         IconPreview.runIfRequested()
-        // `音乐 --notify-test` prints what the system thinks of our banners and
+        // `Nocturne --notify-test` prints what the system thinks of our banners and
         // posts one, so a silent notification can be diagnosed without a window.
         if CommandLine.arguments.contains("--notify-test") {
             NowPlayingNotifier.runDiagnostics()
@@ -30,6 +35,7 @@ struct MusicAppMain: App {
                 .environmentObject(player.cursor)
                 .environmentObject(player.clock)
                 .environmentObject(player.bands)
+                .environmentObject(lyrics)
                 .preferredColorScheme(.dark)
                 .background(Palette.reference.windowBG)
                 .frame(minWidth: Metrics.windowMinWidth, minHeight: Metrics.windowMinHeight)
@@ -67,6 +73,14 @@ struct MusicAppMain: App {
                 }
                 Button("切换播放模式") { player.cyclePlayMode() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
+            CommandMenu("歌词") {
+                Button("搜索歌词…") {
+                    lyrics.prepareSearch()
+                    lyrics.isSearchSheetPresented = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(displayedTrack == nil)
             }
         }
     }
@@ -118,6 +132,7 @@ struct RootView: View {
     @Environment(\.palette) private var palette
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var lyrics: LyricsController
     /// Only used by the offscreen renderer, which cannot wait for a track change.
     var paletteOverride: Palette? = nil
     @StateObject private var theme = ThemeController()
@@ -144,6 +159,9 @@ struct RootView: View {
     /// The system banner for a track change. Nil until the window appears, and a
     /// no-op in processes without a bundle id (the render tools, the self test).
     @State private var notifier: NowPlayingNotifier?
+
+    /// The track the window is showing: the playing one, or the selected row.
+    private var displayedTrack: Track? { player.currentTrack ?? store.selectedTrack }
 
     private var shownPalette: Palette {
         (paletteOverride ?? theme.palette).washed(by: appearance.backgroundOpacity)
@@ -200,6 +218,12 @@ struct RootView: View {
         .environment(\.palette, shown)
         .environmentObject(appearance)
         .animation(.easeInOut(duration: 0.45), value: theme.palette.token)
+        .sheet(isPresented: $lyrics.isSearchSheetPresented) {
+            LyricsSearchSheet()
+                .environmentObject(lyrics)
+                .environmentObject(player)
+                .environmentObject(store)
+        }
         .task(id: backdropKey) {
             guard appearance.usesArtworkBackdrop,
                   let albumKey = (player.currentTrack ?? store.selectedTrack)?.albumKey else {
@@ -213,6 +237,7 @@ struct RootView: View {
             }
         }
         .onAppear(perform: applyLaunchOverrides)
+        .onAppear { lyrics.trackChanged(displayedTrack) }
         .task {
             guard !RenderMode.isOffscreen, mediaCenter == nil else { return }
             let centre = MediaCenter(player: player) { track in
@@ -267,6 +292,7 @@ struct RootView: View {
             adoptCurrentPalette()
         }
         .onChange(of: player.currentTrack?.id) { _, _ in adoptCurrentPalette() }
+        .onChange(of: displayedTrack?.id) { _, _ in lyrics.trackChanged(displayedTrack) }
         .onChange(of: theme.palette.token) { _, _ in
             // Keep the window itself in step, so resizing never reveals a seam.
             NSApp.keyWindow?.backgroundColor = NSColor(theme.palette.windowBG)
@@ -357,10 +383,9 @@ struct RootView: View {
         // Play counts and the history / most-played sides of the sidebar feed off
         // this callback; without it they stay empty no matter how much you play.
         player.onTrackStarted = { track in
-            store.notePlay(track)
-            // Auto-advance at the end of a song (and explicit next/previous) keeps
-            // the playing row in view instead of leaving the list where it was.
-            store.reveal(trackID: track.id)
+            // Selection follows the playing track (manual play, next/previous,
+            // auto-advance); reveal still honours follow-playback scroll.
+            store.trackDidStart(track)
         }
 
         // The cached library is ready before `onAppear`, so the count observer

@@ -226,7 +226,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func apply(_ snapshot: LibrarySnapshot) {
-        NSLog("音乐: library cache hit – %d tracks (%@)", snapshot.tracks.count, snapshot.folderPath)
+        NSLog("Nocturne: library cache hit – %d tracks (%@)", snapshot.tracks.count, snapshot.folderPath)
         activeFolderPath = snapshot.folderPath
         tracks = snapshot.tracks
         lastCompleteTracks = snapshot.tracks
@@ -423,15 +423,20 @@ final class LibraryStore: ObservableObject {
         var result: [AlbumGroup] = []
         for k in order {
             guard let items = buckets[k], let first = items.first else { continue }
-            // Inside a group the album always comes first: in the artist and
-            // genre views one group spans many albums, and ordering those songs by
-            // disc/track alone stacks every album's "01" at the top.
-            let songs = items.sorted { a, b in
-                let album = a.album.localizedStandardCompare(b.album)
-                if album != .orderedSame { return album == .orderedAscending }
-                if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
-                if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
-                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            let songs: [Track]
+            switch viewMode {
+            case .mood, .stats:
+                songs = items.sorted { a, b in
+                    let album = a.album.localizedStandardCompare(b.album)
+                    if album != .orderedSame { return album == .orderedAscending }
+                    if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
+                    if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
+                    return a.title.localizedStandardCompare(b.title) == .orderedAscending
+                }
+            case .playlist, .albums:
+                songs = items.sorted(by: Self.trackOrder)
+            case .artists, .genres:
+                songs = Self.orderedTracksByAlbum(items)
             }
             let albumArtist = first.albumArtist.isEmpty ? first.artist : first.albumArtist
             switch viewMode {
@@ -452,7 +457,7 @@ final class LibraryStore: ObservableObject {
                     album: first.album,
                     albumArtist: albumArtist,
                     artist: first.artist,
-                    year: first.year,
+                    year: Self.albumYear(items),
                     trackCount: songs.count,
                     tracks: songs
                 ))
@@ -470,18 +475,19 @@ final class LibraryStore: ObservableObject {
                 let lt = left?.tempo ?? 0, rt = right?.tempo ?? 0
                 if lt != rt { return lt < rt }
                 return a.album.localizedStandardCompare(b.album) == .orderedAscending
-            case .playlist:
-                // Library order: artist first, then the album title. Sorting by
-                // year (as the reference screenshot does for one artist) puts
-                // every 2015 album of every artist ahead of everything else,
-                // which is not a music library order.
-                let r = a.albumArtist.localizedStandardCompare(b.albumArtist)
-                if r != .orderedSame { return r == .orderedAscending }
+            case .playlist, .albums:
+                // Album headers and library groups: album artist first, then the
+                // release year descending (newest first; unknown years last),
+                // then the album title.
+                let artist = a.albumArtist.localizedStandardCompare(b.albumArtist)
+                if artist != .orderedSame { return artist == .orderedAscending }
+                let aKnown = a.year > 0, bKnown = b.year > 0
+                if aKnown != bKnown { return aKnown }
+                if aKnown, a.year != b.year { return a.year > b.year }
                 let name = a.album.localizedStandardCompare(b.album)
                 if name != .orderedSame { return name == .orderedAscending }
-                if a.year != b.year { return a.year < b.year }
                 return (a.tracks.first?.trackNumber ?? 0) < (b.tracks.first?.trackNumber ?? 0)
-            case .albums, .artists, .genres, .stats:
+            case .artists, .genres, .stats:
                 return a.album.localizedStandardCompare(b.album) == .orderedAscending
             }
         }
@@ -554,6 +560,49 @@ final class LibraryStore: ObservableObject {
         track.albumArtist.isEmpty ? track.artist : track.albumArtist
     }
 
+    /// Tracks inside one album: disc number, then track number, then title.
+    /// A compilation's per-track release-year tags must never reorder the
+    /// tracks of a multi-disc album.
+    static func trackOrder(_ a: Track, _ b: Track) -> Bool {
+        if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
+        if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
+        return a.title.localizedStandardCompare(b.title) == .orderedAscending
+    }
+
+    /// The release year shown and ordered for an album: the newest positive
+    /// year among its tracks (0 when none carries one).
+    static func albumYear(_ tracks: [Track]) -> Int {
+        tracks.reduce(0) { max($0, $1.year > 0 ? $1.year : 0) }
+    }
+
+    /// Album blocks: album artist ascending, release year descending (unknown
+    /// years last), album title ascending.
+    static func albumBlockOrder(_ a: [Track], _ b: [Track]) -> Bool {
+        guard let fa = a.first, let fb = b.first else { return false }
+        let artist = libraryArtist(fa).localizedStandardCompare(libraryArtist(fb))
+        if artist != .orderedSame { return artist == .orderedAscending }
+        let ya = albumYear(a), yb = albumYear(b)
+        if (ya > 0) != (yb > 0) { return ya > 0 }
+        if ya > 0, ya != yb { return ya > yb }
+        let name = fa.album.localizedStandardCompare(fb.album)
+        if name != .orderedSame { return name == .orderedAscending }
+        return fa.albumKey.localizedStandardCompare(fb.albumKey) == .orderedAscending
+    }
+
+    /// Groups tracks into album blocks ordered by `albumBlockOrder`, with each
+    /// block's tracks in `trackOrder`. Used by the artist/genre in-group order
+    /// and the flattened `#` column sort.
+    static func orderedTracksByAlbum(_ items: [Track]) -> [Track] {
+        var buckets: [String: [Track]] = [:]
+        var keys: [String] = []
+        for track in items {
+            if buckets[track.albumKey] == nil { keys.append(track.albumKey) }
+            buckets[track.albumKey, default: []].append(track)
+        }
+        return keys.compactMap { buckets[$0] }.sorted(by: albumBlockOrder)
+            .flatMap { $0.sorted(by: trackOrder) }
+    }
+
     func sortedTracks(by column: SortColumn) -> [Track] {
         sortedTracks(by: column, from: filteredTracks)
     }
@@ -564,14 +613,9 @@ final class LibraryStore: ObservableObject {
         func compare(_ a: Track, _ b: Track) -> Bool {
             switch column {
             case .trackNumber:
-                // The natural library order: artist, album, disc, track.
-                let artist = Self.libraryArtist(a).localizedStandardCompare(Self.libraryArtist(b))
-                if artist != .orderedSame { return artist == .orderedAscending }
-                let album = a.album.localizedStandardCompare(b.album)
-                if album != .orderedSame { return album == .orderedAscending }
-                if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
-                if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
-                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+                // Ordering for this column is assembled as album blocks in
+                // `sortedTracks(by:from:)`; this is only the pair fallback.
+                return Self.trackOrder(a, b)
             case .title:
                 let r = a.title.localizedStandardCompare(b.title)
                 if r != .orderedSame { return r == .orderedAscending }
@@ -613,8 +657,11 @@ final class LibraryStore: ObservableObject {
         let without = items.filter { !hasValue($0) }.sorted { a, b in
             a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
-        let forward = withValue.sorted(by: compare) + without
-        return ascending ? forward : withValue.sorted(by: compare).reversed() + without
+        let ordered: [Track] = column == .trackNumber
+            ? Self.orderedTracksByAlbum(withValue)
+            : withValue.sorted(by: compare)
+        let forward = ordered + without
+        return ascending ? forward : ordered.reversed() + without
     }
 
     func count(for section: LibrarySection) -> Int {
@@ -868,7 +915,7 @@ final class LibraryStore: ObservableObject {
             }
             if done > 0 {
                 artworkTicker.bump(album: "")
-                NSLog("音乐: upgraded %d cached covers", done)
+                NSLog("Nocturne: upgraded %d cached covers", done)
             }
         }
     }
@@ -907,6 +954,15 @@ final class LibraryStore: ObservableObject {
 
     func toggleCheck(_ id: UUID) {
         if checkedIDs.contains(id) { checkedIDs.remove(id) } else { checkedIDs.insert(id) }
+    }
+
+    /// The player started `track` (manual play, next/previous, auto-advance,
+    /// shuffle, repeat, resume): make it the selected row, bump the play count
+    /// and scroll it into view when follow-playback is on.
+    func trackDidStart(_ track: Track) {
+        selectedTrackID = track.id
+        notePlay(track)
+        reveal(trackID: track.id)
     }
 
     func notePlay(_ track: Track) {
@@ -1226,7 +1282,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func scan(folder: URL) async {
-        NSLog("音乐: scanning %@", folder.path)
+        NSLog("Nocturne: scanning %@", folder.path)
         // A new scan supersedes whatever is running: bump the generation so the
         // previous pass stops committing rows and never writes its snapshot.
         scanGeneration &+= 1
@@ -1361,7 +1417,7 @@ final class LibraryStore: ObservableObject {
         // the sidebar shows the progress.
         let ordered = await enrichMood(slots.compactMap { $0 })
         scheduleMemoryRelief()
-        NSLog("音乐: scan finished in %.1fs — %d files, %d parsed, %d reused",
+        NSLog("Nocturne: scan finished in %.1fs — %d files, %d parsed, %d reused",
               Date().timeIntervalSince(started), ordered.count, parsed, reused)
 
         // Stamp each album with its disc count so the table can show "2-03"
@@ -1504,7 +1560,7 @@ final class LibraryStore: ObservableObject {
                 if moodDone % 16 == 0 { await Task.yield() }
             }
         }
-        NSLog("音乐: mood analysis finished in %.1fs — %d tracks", Date().timeIntervalSince(started), todo.count)
+        NSLog("Nocturne: mood analysis finished in %.1fs — %d tracks", Date().timeIntervalSince(started), todo.count)
         return result
     }
 

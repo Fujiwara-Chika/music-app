@@ -3,7 +3,7 @@ import CoreGraphics
 
 // Prints "number width height layer" for every window of the given owner
 // process name, largest first. Callers pick the first line (the main window).
-let owner = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Music"
+let owner = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "Nocturne"
 let options: CGWindowListOption = [.optionAll, .excludeDesktopElements]
 guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
     exit(1)

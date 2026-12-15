@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds Music.app into ./build
+# Builds Nocturne.app into ./build
 set -euo pipefail
 cd "$(dirname "$0")"
 
 CONFIG="${1:-release}"
-APP_NAME="音乐"
+APP_NAME="Nocturne"
 BUNDLE_ID="local.aria.music"
 
 echo "▸ swift build -c $CONFIG (arm64 only)"

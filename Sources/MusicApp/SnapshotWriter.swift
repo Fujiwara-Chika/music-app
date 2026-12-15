@@ -129,7 +129,7 @@ final class SnapshotWriter {
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: snapshotURL, options: .atomic)
         } catch {
-            NSLog("音乐: library cache write failed – \(error.localizedDescription)")
+            NSLog("Nocturne: library cache write failed – \(error.localizedDescription)")
         }
     }
 

@@ -16,10 +16,13 @@ final class AppearanceSettings: ObservableObject {
         static let backdrop = "appearance.artworkBackdrop"
         static let columns = "layout.columnWidths"
         static let notify = "appearance.notifyOnTrackChange"
+        static let lyricsFontSize = "appearance.lyricsFontSize"
     }
 
     static let opacityRange: ClosedRange<Double> = 0.4...1.0
     static let blurRange: ClosedRange<Double> = 0...80
+    static let lyricsFontRange: ClosedRange<Double> = 8...20
+    static let defaultLyricsFontSize: Double = 10.5
 
     /// 1.0 means "solid, exactly like before" — the slider only ever removes
     /// opacity, so the default keeps the reference look.
@@ -60,6 +63,17 @@ final class AppearanceSettings: ObservableObject {
     /// second would buy nothing.
     @Published var columnWidths: [String: Double]
 
+    /// Base font size for the lyrics block (8-20 pt, default 10.5). Clamped on
+    /// assignment and persisted; a launch override never lands on disk.
+    @Published var lyricsFontSize: Double {
+        didSet {
+            let clamped = Self.clamp(lyricsFontSize, to: Self.lyricsFontRange)
+            if clamped != lyricsFontSize { lyricsFontSize = clamped; return }
+            guard !isApplyingOverride else { return }
+            defaults.set(lyricsFontSize, forKey: Key.lyricsFontSize)
+        }
+    }
+
     func setColumnWidth(_ width: Double, for key: String) {
         guard let minimum = SongTableColumns.minimums[key] else { return }
         var next = columnWidths
@@ -84,9 +98,10 @@ final class AppearanceSettings: ObservableObject {
         defaults.set(columnWidths, forKey: Key.columns)
     }
 
-    private let defaults = UserDefaults.standard
+    private let defaults: UserDefaults
 
-    init() {
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
         backgroundOpacity = Self.clamp(
             defaults.object(forKey: Key.opacity) as? Double ?? 0.94,
             to: Self.opacityRange
@@ -98,6 +113,10 @@ final class AppearanceSettings: ObservableObject {
         usesArtworkBackdrop = defaults.object(forKey: Key.backdrop) as? Bool ?? true
         notifyOnTrackChange = defaults.object(forKey: Key.notify) as? Bool ?? true
         columnWidths = defaults.object(forKey: Key.columns) as? [String: Double] ?? [:]
+        lyricsFontSize = Self.clamp(
+            defaults.object(forKey: Key.lyricsFontSize) as? Double ?? Self.defaultLyricsFontSize,
+            to: Self.lyricsFontRange
+        )
     }
 
     /// True while `applyLaunchOverrides` runs: an override is for this launch
@@ -105,9 +124,8 @@ final class AppearanceSettings: ObservableObject {
     private var isApplyingOverride = false
 
     /// Launch overrides, so screenshots of a given setting are reproducible:
-    /// `--opacity 0.8 --blur 50 --column-widths title=190,album=160`.
-    func applyLaunchOverrides() {
-        let arguments = CommandLine.arguments
+    /// `--opacity 0.8 --blur 50 --lyrics-font-size 14 --column-widths title=190,album=160`.
+    func applyLaunchOverrides(arguments: [String] = CommandLine.arguments) {
         isApplyingOverride = true
         defer { isApplyingOverride = false }
         if let index = arguments.firstIndex(of: "--opacity"), index + 1 < arguments.count,
@@ -117,6 +135,10 @@ final class AppearanceSettings: ObservableObject {
         if let index = arguments.firstIndex(of: "--blur"), index + 1 < arguments.count,
            let value = Double(arguments[index + 1]) {
             backgroundBlur = Self.clamp(value, to: Self.blurRange)
+        }
+        if let index = arguments.firstIndex(of: "--lyrics-font-size"), index + 1 < arguments.count,
+           let value = Double(arguments[index + 1]) {
+            lyricsFontSize = Self.clamp(value, to: Self.lyricsFontRange)
         }
         if let index = arguments.firstIndex(of: "--column-widths"), index + 1 < arguments.count {
             for pair in arguments[index + 1].split(separator: ",") {

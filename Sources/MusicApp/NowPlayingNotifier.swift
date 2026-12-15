@@ -65,7 +65,7 @@ final class NowPlayingNotifier {
         // double the sink, and the two would cancel each other's pending banner.
         guard !installed else { return }
         guard Self.isAvailable else {
-            NSLog("音乐: notifications need a bundled app; skipping (no bundle id)")
+            NSLog("Nocturne: notifications need a bundled app; skipping (no bundle id)")
             return
         }
         installed = true
@@ -152,7 +152,7 @@ final class NowPlayingNotifier {
         lastPostedIdentifier = identifier
         centre.add(request) { error in
             if let error {
-                NSLog("音乐: notification failed – \(error.localizedDescription)")
+                NSLog("Nocturne: notification failed – \(error.localizedDescription)")
             }
         }
     }
@@ -374,9 +374,9 @@ final class NotificationBridge: NSObject, UNUserNotificationCenterDelegate {
         centre.delegate = self
         centre.requestAuthorization(options: [.alert]) { granted, error in
             if let error {
-                NSLog("音乐: notification permission failed – \(error.localizedDescription)")
+                NSLog("Nocturne: notification permission failed – \(error.localizedDescription)")
             } else if !granted {
-                NSLog("音乐: notifications are off for this app")
+                NSLog("Nocturne: notifications are off for this app")
             }
         }
     }

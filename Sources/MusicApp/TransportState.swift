@@ -16,10 +16,15 @@ final class ProgressClock: ObservableObject {
     @Published var progress: TimeInterval = 0
 }
 
-/// Spectrum bands, updated with the audio. Observed by the meter only.
+/// Latest raw spectrum targets written by the player on the main thread and
+/// pulled every display frame by `SpectrumView`. `values` is deliberately not
+/// `@Published`: the 60 fps `TimelineView` already redraws the canvas, and
+/// publishing at 30 Hz would invalidate SwiftUI observers for nothing.
 @MainActor
 final class SpectrumBands: ObservableObject {
-    @Published var values: [CGFloat] = Array(repeating: 0, count: SpectrumAnalyzer.bandCount)
+    var values: [CGFloat] = Array(repeating: 0, count: SpectrumAnalyzer.bandCount)
+    /// Paused when the window is occluded/minimised.
+    @Published var isVisible: Bool = true
 }
 
 /// Which track is playing, and whether it is playing. Changes on play/pause/track

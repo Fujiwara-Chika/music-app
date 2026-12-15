@@ -153,6 +153,11 @@ enum IconPreview {
         let override: Palette? = themeTrack.flatMap { track in
             store.artworkNow(for: track.albumKey).map { Palette.derive(from: $0) }
         }
+        // The offscreen render has no run loop to drive async lyric lookups, so
+        // resolve the shown track synchronously — the demo hit lands inline.
+        let lyrics = LyricsController(cache: LyricsCache(directory: FileManager.default.temporaryDirectory
+            .appendingPathComponent("music-render-lyrics", isDirectory: true)))
+        if let shown = player.currentTrack ?? store.selectedTrack { lyrics.trackChanged(shown) }
         let view = RootView(paletteOverride: override)
             .environmentObject(store)
             .environmentObject(store.artworkTicker)
@@ -160,6 +165,7 @@ enum IconPreview {
             .environmentObject(player.cursor)
             .environmentObject(player.clock)
             .environmentObject(player.bands)
+            .environmentObject(lyrics)
             .frame(width: Metrics.windowWidth, height: Metrics.windowHeight)
 
         let renderer = ImageRenderer(content: view)

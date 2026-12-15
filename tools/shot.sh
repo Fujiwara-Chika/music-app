@@ -10,7 +10,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/Assets/shot.png}"
-APP="$ROOT/build/音乐.app"
+APP="$ROOT/build/Nocturne.app"
 EXPECT_W=1148
 EXPECT_H=737
 
@@ -21,7 +21,7 @@ fi
 
 # The app window, as "<id> <width> <height>", once it has the settled frame.
 find_window() {
-    "$ROOT/tools/winid" 音乐 2>/dev/null | awk -v w=$EXPECT_W -v h=$EXPECT_H '
+    "$ROOT/tools/winid" Nocturne 2>/dev/null | awk -v w=$EXPECT_W -v h=$EXPECT_H '
         $2 > w - 6 && $2 < w + 6 && $3 > h - 6 && $3 < h + 6 { print $1 " " $2 " " $3; exit }'
 }
 

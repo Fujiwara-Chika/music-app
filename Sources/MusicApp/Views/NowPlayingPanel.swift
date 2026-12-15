@@ -22,7 +22,8 @@ struct NowPlayingPanel: View {
         static let coverGap: CGFloat = 27          // cover bottom -> rating row
         static let ratingGap: CGFloat = 6          // rating row -> title
         static let titleGap: CGFloat = 12          // title -> format line
-        static let lyricsBottom: CGFloat = 45      // lyrics block -> spectrum
+        static let lyricsTop: CGFloat = 14         // metadata -> lyrics block
+        static let lyricsBottom: CGFloat = 14      // lyrics block -> spectrum
         static let spectrumHeight: CGFloat = 36
     }
 
@@ -100,9 +101,9 @@ struct NowPlayingPanel: View {
                         .padding(.top, 2)
                 }
 
-                Spacer(minLength: 12)
-
-                lyrics
+                LyricsView(track: track)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, Layout.lyricsTop)
                     .padding(.bottom, Layout.lyricsBottom)
 
                 SpectrumView()
@@ -198,42 +199,6 @@ struct NowPlayingPanel: View {
             }
         }
         .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Lyrics
-
-    @ViewBuilder
-    private var lyrics: some View {
-        let lyricist = track?.lyricist ?? ""
-        let composer = track?.composer ?? ""
-        let lines = track?.lyrics ?? []
-
-        if !lyricist.isEmpty || !composer.isEmpty || !lines.isEmpty {
-            VStack(spacing: 8) {
-                if !lyricist.isEmpty {
-                    Text("作词：\(lyricist)")
-                        .font(Typo.lyrics)
-                        .foregroundStyle(Theme.textSecondary)
-                }
-
-                if !composer.isEmpty {
-                    Text("作曲：\(composer)")
-                        .font(Typo.lyrics)
-                        .foregroundStyle(palette.accent)
-                }
-
-                if !lines.isEmpty {
-                    Text(lines.joined(separator: "\n"))
-                        .font(Typo.lyrics)
-                        .foregroundStyle(Theme.textSecondary)
-                        .lineSpacing(8)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 8)
-                        .padding(.top, 4)
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
     }
 
     // MARK: - Actions
