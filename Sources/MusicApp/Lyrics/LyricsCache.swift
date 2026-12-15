@@ -7,9 +7,13 @@ struct LyricCacheRecord: Codable, Equatable {
     var key: String
     var title: String
     var artist: String
-    /// Serialized `LyricSource` kind: "netEase", "demo", "sidecar", "embedded".
+    /// Serialized `LyricSource` kind: "netEase", "kugou", "lrclib", "demo",
+    /// "sidecar", "embedded".
     var source: String
+    /// Legacy NetEase numeric id; kept so existing cache files still decode.
     var netEaseID: Int?
+    /// Provider-specific key (NetEase numeric id string, KuGou hash, LRCLIB id).
+    var sourceID: String? = nil
     var manual: Bool
     var text: String
     var updatedAt: Date
@@ -20,7 +24,11 @@ struct LyricCacheRecord: Codable, Equatable {
         let lyricSource: LyricSource
         switch source {
         case "netEase":
-            lyricSource = .netEase(id: netEaseID ?? 0, title: title, artist: artist)
+            lyricSource = .netEase(id: netEaseID ?? Int(sourceID ?? "") ?? 0, title: title, artist: artist)
+        case "kugou":
+            lyricSource = .kugou(hash: sourceID ?? "", title: title, artist: artist)
+        case "lrclib":
+            lyricSource = .lrclib(id: Int(sourceID ?? "") ?? netEaseID ?? 0, title: title, artist: artist)
         case "demo":
             lyricSource = .demo
         case "sidecar":

@@ -10,6 +10,8 @@ enum LyricSource: Hashable {
     case sidecarLRC
     case embedded
     case netEase(id: Int, title: String, artist: String)
+    case kugou(hash: String, title: String, artist: String)
+    case lrclib(id: Int, title: String, artist: String)
 }
 
 struct LyricDocument: Hashable {

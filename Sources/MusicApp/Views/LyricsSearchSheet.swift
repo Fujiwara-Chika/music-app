@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Manual lyrics search: prefilled query, ranked NetEase candidates, click to
-/// fetch and apply. Presented as a sheet from the 歌词 menu.
+/// Manual lyrics search: prefilled query, ranked candidates from every online
+/// source, click to fetch and apply. Presented as a sheet from the 歌词 menu.
 struct LyricsSearchSheet: View {
     @Environment(\.palette) private var palette
     @EnvironmentObject private var lyrics: LyricsController
@@ -101,7 +101,7 @@ struct LyricsSearchSheet: View {
     private var candidatesList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(lyrics.candidates, id: \.id) { candidate in
+                ForEach(lyrics.candidates, id: \.self) { candidate in
                     Button {
                         Task { await lyrics.choose(candidate) }
                     } label: {
@@ -109,7 +109,7 @@ struct LyricsSearchSheet: View {
                             Text(candidate.title)
                                 .font(Typo.panelMeta)
                                 .foregroundStyle(Theme.text)
-                            Text("\(candidate.artist) · \(candidate.album) · \(Self.durationText(candidate.duration))")
+                            Text(Self.metaText(candidate))
                                 .font(Typo.lyrics)
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -121,6 +121,14 @@ struct LyricsSearchSheet: View {
                 }
             }
         }
+    }
+
+    /// Metadata line shows where each result comes from so the user can pick a
+    /// source when the automatic match used a different provider.
+    private static func metaText(_ candidate: NetEaseCandidate) -> String {
+        [candidate.artist, candidate.album, durationText(candidate.duration), candidate.provider.displayName]
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     /// "m:ss" — the manual sheet shows duration as a secondary hint, not as a
