@@ -164,6 +164,8 @@ enum SelfTest {
         let okScroll = checkTableScrollRestore()
         let okOpacityToken = checkOpacityRenderToken()
         let okScratch = checkScratchSession()
+        let okLyricsParse = checkLyricsParse()
+        let okLyricsIndex = checkLyricsLineIndex()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -185,7 +187,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData))")
+            && okLyricsParse && okLyricsIndex
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex))")
         exit(ok ? 0 : 1)
     }
 
@@ -1605,6 +1608,74 @@ enum SelfTest {
                                         cursor: cursor, backgroundOpacity: 0.5)
         let ok = full != half
         print("selftest: opacity render token — differs=\(ok)")
+        return ok
+    }
+
+    private static func checkLyricsParse() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-parse FAIL \(label)") }
+        }
+        // CRLF + 一行多时间 + 排序
+        guard let doc = LRC.parse("[00:10.00][01:20.00]hello\r\n[00:05.50]first\r\n", source: .sidecarLRC) else {
+            print("selftest: lyrics-parse FAIL parse returned nil")
+            return false
+        }
+        expect(doc.hasTimeline, "hasTimeline")
+        expect(doc.lines.count == 3, "line count \(doc.lines.count)")
+        expect(doc.lines[0].text == "first" && abs(doc.lines[0].time - 5.5) < 0.001, "sorted first")
+        expect(abs(doc.lines[1].time - 10) < 0.001 && doc.lines[1].text == "hello", "expanded tag 1")
+        expect(abs(doc.lines[2].time - 80) < 0.001 && doc.lines[2].text == "hello", "expanded tag 2")
+        // offset 正值提前
+        let off = LRC.parse("[offset:500]\n[00:10.00]a", source: .sidecarLRC)
+        expect(abs((off?.lines.first?.time ?? 0) - 9.5) < 0.001, "offset +500")
+        // ID 标签不变成歌词行
+        let meta = LRC.parse("[ti:Song]\n[ar:Artist]\n[00:01.00]line", source: .sidecarLRC)
+        expect(meta?.lines.count == 1 && meta?.lines.first?.text == "line", "id tags skipped")
+        // 网易云冒号毫秒 [00:21:99] -> 21.99
+        let fixed = LRC.parse("[00:21:99]x", source: .sidecarLRC)
+        expect(abs((fixed?.lines.first?.time ?? 0) - 21.99) < 0.001, "colon ms fix")
+        // 附件（翻译/行内时间）剥离
+        let att = LRC.parse("[00:03.00]hello【你好】<00:01,00:02>", source: .sidecarLRC)
+        expect(att?.lines.first?.text == "hello", "attachments stripped")
+        // 无时间轴纯文本
+        let plain = LRC.parse("line one\r\n\r\nline two", source: .demo)
+        expect(plain?.hasTimeline == false && plain?.lines.count == 2, "plain lines")
+        expect(plain?.lines.first?.time == 0, "plain time zero")
+        // 占位与空
+        expect(LRC.parse("[00:00.00]暂无歌词", source: .netEase(id: 1, title: "", artist: "")) == nil, "placeholder 暂无歌词")
+        expect(LRC.parse("[00:00.00] 作曲 : n-buna\n[00:05.00]纯音乐，请欣赏", source: .sidecarLRC) == nil, "placeholder pure music")
+        expect(LRC.parse("   \n  ", source: .sidecarLRC) == nil, "empty text")
+        expect(LRC.parse("", source: .sidecarLRC) == nil, "empty string")
+        // BOM UTF-8 解码
+        let bom = Data([0xEF, 0xBB, 0xBF]) + Data("[00:01.00]bom".utf8)
+        expect(LRC.decodeText(bom)?.contains("bom") == true, "utf8 bom decode")
+        // UTF-16 解码
+        let utf16 = "[00:02.00]wide".data(using: .utf16)!
+        expect(LRC.decodeText(utf16)?.contains("wide") == true, "utf16 decode")
+        return ok
+    }
+
+    private static func checkLyricsLineIndex() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-index FAIL \(label)") }
+        }
+        let doc = LyricDocument(lines: [.init(time: 10, text: "a"), .init(time: 20, text: "b")],
+                                hasTimeline: true, source: .demo)
+        expect(doc.lineIndex(at: 9.99) == nil, "before first")
+        expect(doc.lineIndex(at: -1) == nil, "negative time")
+        expect(doc.lineIndex(at: 10) == 0, "exact first")
+        expect(doc.lineIndex(at: 15) == 0, "between")
+        expect(doc.lineIndex(at: 25) == 1, "after last")
+        let plain = LyricDocument(lines: [.init(time: 0, text: "x")], hasTimeline: false, source: .demo)
+        expect(plain.lineIndex(at: 5) == nil, "untimed nil")
+        // 1000 行二分定位
+        let many = LyricDocument(lines: (0..<1000).map { .init(time: TimeInterval($0 * 2), text: "l\($0)") },
+                                 hasTimeline: true, source: .demo)
+        expect(many.lineIndex(at: 0) == 0, "many first")
+        expect(many.lineIndex(at: 1001) == 500, "many mid")
+        expect(many.lineIndex(at: 5000) == 999, "many end")
         return ok
     }
 
