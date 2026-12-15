@@ -169,6 +169,7 @@ enum SelfTest {
         let okLyricsNetEase = checkLyricsNetEaseDecode()
         let okLyricsRanking = checkLyricsRanking()
         let okLyricsCache = checkLyricsCache()
+        let okLyricsSidecar = checkLyricsSidecar()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -190,8 +191,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar))")
         exit(ok ? 0 : 1)
     }
 
@@ -1781,6 +1782,61 @@ enum SelfTest {
         cache.markFailed(for: track, at: now)
         expect(cache.recentFailure(for: track, now: now.addingTimeInterval(299)), "failure within TTL")
         expect(!cache.recentFailure(for: track, now: now.addingTimeInterval(301)), "failure expired")
+        return ok
+    }
+
+    private static func checkLyricsSidecar() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-sidecar FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-sidecar-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let audio = dir.appendingPathComponent("01 Test.flac")
+        FileManager.default.createFile(atPath: audio.path, contents: Data())
+        let lrc = dir.appendingPathComponent("01 Test.lrc")
+        try? "[00:01.00]sidecar line".write(to: lrc, atomically: true, encoding: .utf8)
+        let doc = LyricsResolver.readSidecar(for: audio)
+        expect(doc?.hasTimeline == true && doc?.source == .sidecarLRC, "sidecar parsed")
+        expect(doc?.lines.first?.text == "sidecar line", "sidecar text")
+
+        let upperAudio = dir.appendingPathComponent("up.mp3")
+        FileManager.default.createFile(atPath: upperAudio.path, contents: Data())
+        let upperLrc = dir.appendingPathComponent("UP.LRC")
+        try? "[00:02.00]upper".write(to: upperLrc, atomically: true, encoding: .utf8)
+        expect(LyricsResolver.readSidecar(for: upperAudio)?.lines.first?.text == "upper", "case-insensitive .LRC")
+
+        let other = dir.appendingPathComponent("other.mp3")
+        FileManager.default.createFile(atPath: other.path, contents: Data())
+        expect(LyricsResolver.readSidecar(for: other) == nil, "no sidecar -> nil")
+
+        // 示例歌词：带时间轴与纯文本两种
+        var timed = Track(title: "きずな", artist: "Aimer", albumArtist: "Aimer", album: "DAWN")
+        timed.lyrics = ["[00:08.00] a", "[00:16.00] b"]
+        let timedDoc = LyricsResolver.demoDocument(for: timed)
+        expect(timedDoc?.hasTimeline == true && timedDoc?.source == .demo && timedDoc?.lines.count == 2, "demo timed")
+        var plain = timed
+        plain.lyrics = ["line one", "line two"]
+        let plainDoc = LyricsResolver.demoDocument(for: plain)
+        expect(plainDoc?.hasTimeline == false && plainDoc?.lines.count == 2, "demo plain")
+        var empty = timed
+        empty.lyrics = []
+        expect(LyricsResolver.demoDocument(for: empty) == nil, "demo empty -> nil")
+
+        // 内嵌歌词：空文件无标签，不应抛错/崩溃，返回 nil
+        let emptyMedia = dir.appendingPathComponent("empty.m4a")
+        FileManager.default.createFile(atPath: emptyMedia.path, contents: Data())
+        var done = false
+        var embedded: LyricDocument?
+        Task {
+            embedded = await LyricsResolver.readEmbedded(for: emptyMedia)
+            done = true
+        }
+        wait(until: { done }, timeout: 5)
+        expect(embedded == nil, "embedded on empty file -> nil")
         return ok
     }
 
