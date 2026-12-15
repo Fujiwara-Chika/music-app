@@ -74,6 +74,14 @@ struct MusicAppMain: App {
                 Button("切换播放模式") { player.cyclePlayMode() }
                     .keyboardShortcut("m", modifiers: [.command, .shift])
             }
+            CommandMenu("歌词") {
+                Button("搜索歌词…") {
+                    lyrics.prepareSearch()
+                    lyrics.isSearchSheetPresented = true
+                }
+                .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(displayedTrack == nil)
+            }
         }
     }
 }
@@ -210,6 +218,12 @@ struct RootView: View {
         .environment(\.palette, shown)
         .environmentObject(appearance)
         .animation(.easeInOut(duration: 0.45), value: theme.palette.token)
+        .sheet(isPresented: $lyrics.isSearchSheetPresented) {
+            LyricsSearchSheet()
+                .environmentObject(lyrics)
+                .environmentObject(player)
+                .environmentObject(store)
+        }
         .task(id: backdropKey) {
             guard appearance.usesArtworkBackdrop,
                   let albumKey = (player.currentTrack ?? store.selectedTrack)?.albumKey else {
