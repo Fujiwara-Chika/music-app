@@ -166,6 +166,8 @@ enum SelfTest {
         let okScratch = checkScratchSession()
         let okLyricsParse = checkLyricsParse()
         let okLyricsIndex = checkLyricsLineIndex()
+        let okLyricsNetEase = checkLyricsNetEaseDecode()
+        let okLyricsRanking = checkLyricsRanking()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -187,8 +189,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking))")
         exit(ok ? 0 : 1)
     }
 
@@ -1658,6 +1660,55 @@ enum SelfTest {
             CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
         let gbData = "[00:10.00]中文歌词".data(using: gb18030)!
         expect(LRC.decodeText(gbData)?.contains("中文歌词") == true, "gb18030 decode")
+        return ok
+    }
+
+    private static func checkLyricsNetEaseDecode() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-netease FAIL \(label)") }
+        }
+        let searchJSON = #"{"result":{"songCount":1,"songs":[{"id":33418859,"name":"キズナ","artists":[{"id":1,"name":"Aimer"}],"album":{"id":2,"name":"DAWN"},"duration":296331,"fee":1,"alias":[],"transNames":["羁绊"]}]}}"#
+        let list = (try? NetEaseClient.decodeSearch(Data(searchJSON.utf8))) ?? []
+        expect(list.count == 1, "search count")
+        expect(list.first?.id == 33418859 && list.first?.title == "キズナ", "search title/id")
+        expect(list.first?.artist == "Aimer" && list.first?.album == "DAWN", "search artist/album")
+        expect(abs((list.first?.duration ?? 0) - 296.331) < 0.001, "search duration")
+        let empty = (try? NetEaseClient.decodeSearch(Data(#"{"result":{"songCount":0}}"#.utf8))) ?? []
+        expect(empty.isEmpty, "empty result decodes to []")
+        let noResult = (try? NetEaseClient.decodeSearch(Data(#"{"code":200}"#.utf8))) ?? []
+        expect(noResult.isEmpty, "missing result decodes to []")
+
+        let lyricJSON = #"{"lrc":{"version":1,"lyric":"[00:21.990] line one"},"tlyric":{"lyric":""},"code":200}"#
+        expect((try? NetEaseClient.decodeLyric(Data(lyricJSON.utf8))) == "[00:21.990] line one", "lyric text")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"code":200}"#.utf8))) == nil, "missing lrc -> nil")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00]暂无歌词"}}"#.utf8))) == nil, "placeholder -> nil")
+        expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00] 作曲 : n-buna\n[00:05.00]纯音乐，请欣赏"}}"#.utf8))) == nil, "pure music -> nil")
+        return ok
+    }
+
+    private static func checkLyricsRanking() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-ranking FAIL \(label)") }
+        }
+        let exact = NetEaseCandidate(id: 1, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296)
+        let sameTitleOtherArtist = NetEaseCandidate(id: 2, title: "キズナ", artist: "Someone", album: "X", duration: 250)
+        let liveLong = NetEaseCandidate(id: 3, title: "キズナ -Live ver.-", artist: "Aimer", album: "Live", duration: 120)
+        let unrelated = NetEaseCandidate(id: 4, title: "全然違う", artist: "Aimer", album: "DAWN", duration: 296)
+        let farDuration = NetEaseCandidate(id: 5, title: "キズナ", artist: "Aimer", album: "Y", duration: 200)
+        let rated = NetEaseRanking.rank([unrelated, liveLong, farDuration, sameTitleOtherArtist, exact],
+                                        title: "キズナ", artist: "Aimer", duration: 296.3)
+        expect(rated.first?.id == 1, "best is exact match, got \(rated.first?.id ?? -1)")
+        expect(NetEaseRanking.isConfident(exact, title: "キズナ", artist: "Aimer", duration: 296.3), "exact confident")
+        expect(!NetEaseRanking.isConfident(unrelated, title: "キズナ", artist: "Aimer", duration: 296.3), "unrelated rejected")
+        expect(!NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 296.3), "artist+duration mismatch rejected")
+        expect(NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 250.5), "title+duration ok")
+        expect(NetEaseRanking.isConfident(liveLong, title: "キズナ", artist: "Aimer", duration: 296.3), "title+artist ok despite duration")
+        // tie-break keeps input order
+        let a = NetEaseCandidate(id: 10, title: "Same", artist: "A", album: "", duration: 100)
+        let b = NetEaseCandidate(id: 11, title: "Same", artist: "A", album: "", duration: 100)
+        expect(NetEaseRanking.rank([a, b], title: "Same", artist: "A", duration: 100).map(\.id) == [10, 11], "stable tie order")
         return ok
     }
 
