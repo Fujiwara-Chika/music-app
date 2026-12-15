@@ -272,6 +272,12 @@ struct AppearancePanel: View {
                 range: AppearanceSettings.opacityRange,
                 readout: "\(Int(appearance.backgroundOpacity * 100))%"
             )
+            sliderRow(
+                "歌词字号",
+                value: $appearance.lyricsFontSize,
+                range: AppearanceSettings.lyricsFontRange,
+                readout: String(format: "%.1f pt", appearance.lyricsFontSize)
+            )
             toggleRow("背景显示专辑封面", isOn: $appearance.usesArtworkBackdrop)
 
             Divider().padding(.vertical, 6)

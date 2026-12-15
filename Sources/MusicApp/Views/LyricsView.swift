@@ -6,22 +6,24 @@ struct LyricsView: View {
     @Environment(\.palette) private var palette
     @EnvironmentObject private var lyrics: LyricsController
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var appearance: AppearanceSettings
     let track: Track?
 
     private var lyricist: String { track?.lyricist ?? "" }
     private var composer: String { track?.composer ?? "" }
+    private var lyricsFontSize: CGFloat { CGFloat(appearance.lyricsFontSize) }
 
     var body: some View {
         VStack(spacing: 8) {
             if !lyricist.isEmpty {
                 Text("作词：\(lyricist)")
-                    .font(Typo.lyrics)
+                    .font(Typo.face(lyricsFontSize))
                     .foregroundStyle(Theme.textSecondary)
             }
 
             if !composer.isEmpty {
                 Text("作曲：\(composer)")
-                    .font(Typo.lyrics)
+                    .font(Typo.face(lyricsFontSize))
                     .foregroundStyle(palette.accent)
             }
 
@@ -35,11 +37,11 @@ struct LyricsView: View {
     @ViewBuilder
     private var content: some View {
         if let doc = lyrics.document, doc.hasTimeline, !doc.lines.isEmpty {
-            SyncedLyricsBody(document: doc) { player.seek(to: $0) }
+            SyncedLyricsBody(document: doc, fontSize: lyricsFontSize) { player.seek(to: $0) }
         } else if let doc = lyrics.document, !doc.lines.isEmpty {
             ScrollView(.vertical, showsIndicators: false) {
                 Text(doc.lines.map(\.text).joined(separator: "\n"))
-                    .font(Typo.lyrics)
+                    .font(Typo.face(lyricsFontSize))
                     .foregroundStyle(Theme.textSecondary)
                     .lineSpacing(8)
                     .multilineTextAlignment(.center)
@@ -60,7 +62,7 @@ struct LyricsView: View {
 
     private func statusText(_ text: String) -> some View {
         Text(text)
-            .font(Typo.lyrics)
+            .font(Typo.face(lyricsFontSize))
             .foregroundStyle(Theme.textDim)
             .frame(maxWidth: .infinity)
     }
@@ -71,6 +73,7 @@ struct LyricsView: View {
 /// 15 Hz clock does not redraw the rest of the window.
 private struct SyncedLyricsBody: View {
     let document: LyricDocument
+    let fontSize: CGFloat
     let onSeek: (TimeInterval) -> Void
     @EnvironmentObject private var clock: ProgressClock
     @State private var currentIndex: Int?
@@ -124,7 +127,7 @@ private struct SyncedLyricsBody: View {
     @ViewBuilder
     private func lineText(_ text: String, current: Bool) -> some View {
         Text(text.isEmpty ? " " : text)
-            .font(current ? Typo.face(11.5, .semibold) : Typo.lyrics)
+            .font(current ? Typo.face(fontSize + 1, .semibold) : Typo.face(fontSize))
             .foregroundStyle(current ? Theme.textStrong : Theme.textSecondary.opacity(0.7))
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
