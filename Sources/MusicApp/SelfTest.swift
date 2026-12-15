@@ -176,6 +176,7 @@ enum SelfTest {
         let okSpectrumPhysics = checkSpectrumPhysics()
         let okBackgroundPause = checkBackgroundPause()
         let okSpectrumToggle = checkSpectrumToggle()
+        let okSpectrumFPS = checkSpectrumFrameRate()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -197,8 +198,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause && okSpectrumToggle
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause), spectrumtoggle=\(okSpectrumToggle))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause && okSpectrumToggle && okSpectrumFPS
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause), spectrumtoggle=\(okSpectrumToggle), spectrumfps=\(okSpectrumFPS))")
         exit(ok ? 0 : 1)
     }
 
@@ -2244,6 +2245,19 @@ enum SelfTest {
         player.setSpectrumEnabled(true)
         expect(player.showsSpectrum && player.isSpectrumTimerRunning, "re-enabling resumes spectrum timer")
         player.stop()
+        return ok
+    }
+
+    private static func checkSpectrumFrameRate() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: spectrum-fps FAIL \(label)") }
+        }
+        expect(SpectrumMTKView.frameRateCap == 60, "frame rate cap is 60")
+        expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 144) == 60, "144 Hz display capped to 60")
+        expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 120) == 60, "120 Hz display capped to 60")
+        expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 60) == 60, "60 Hz display stays 60")
+        expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 30) == 30, "30 Hz display respected")
         return ok
     }
 

@@ -4,9 +4,11 @@ import QuartzCore
 
 /// Live spectrum renderer. A fullscreen Metal fragment shader draws the whole
 /// 56-column LED grid from a tiny value buffer, so the CPU only advances the
-/// meter and copies ~112 floats per frame. MTKView runs at the screen's
-/// maximum refresh rate (144 Hz here) and pauses whenever the spectrum is not
-/// animating (background, occluded, paused/stopped).
+/// meter and copies ~112 floats per frame. MTKView's frame rate is capped at
+/// 60 Hz to match the analysis cadence rather than chasing the display's
+/// maximum refresh rate (144 Hz here), cutting Metal submissions and window
+/// compositing. It pauses whenever the spectrum is not animating (background,
+/// occluded, paused/stopped).
 struct SpectrumDisplayView: NSViewRepresentable {
     let bands: SpectrumBands
     let playing: Bool
@@ -246,9 +248,15 @@ struct SpectrumDisplayView: NSViewRepresentable {
     }
 }
 
-/// MTKView subclass that keeps preferredFramesPerSecond at the hosting
-/// display's maximum rate and reports the screen's refresh rate.
+/// MTKView subclass that caps preferredFramesPerSecond at 60 Hz so rendering
+/// matches the spectrum analysis cadence and avoids 120/144 Hz compositing.
 final class SpectrumMTKView: MTKView {
+    static let frameRateCap = 60
+
+    static func cappedFrameRate(screenMaximum: Int) -> Int {
+        min(frameRateCap, max(1, screenMaximum))
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         configureRefreshRate()
@@ -260,10 +268,11 @@ final class SpectrumMTKView: MTKView {
     }
 
     func configureRefreshRate() {
-        let maxFPS = window?.screen?.maximumFramesPerSecond
+        let screenMax = window?.screen?.maximumFramesPerSecond
             ?? NSScreen.main?.maximumFramesPerSecond ?? 60
-        if preferredFramesPerSecond != maxFPS {
-            preferredFramesPerSecond = maxFPS
+        let target = Self.cappedFrameRate(screenMaximum: screenMax)
+        if preferredFramesPerSecond != target {
+            preferredFramesPerSecond = target
         }
     }
 }
