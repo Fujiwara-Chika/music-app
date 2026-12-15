@@ -9,10 +9,10 @@
 
 ## 目标
 
-1. 统一默认排序键：`专辑艺术家（空则用艺术家） → 年代升序（未知年份 0 排最后） → 专辑名 → Disc Number → Track Number → 标题`，均用 `localizedStandardCompare` 比较文本。
+1. 统一默认排序键：`专辑艺术家（空则用艺术家） → 年代降序（新的在前；未知年份 0 仍排最后） → 专辑名升序 → Disc Number → Track Number → 标题`，文本用 `localizedStandardCompare` 比较。
 2. 应用范围：
    - 资料库「播放列表」分组顺序与组内顺序。
-   - 「专辑」视图的专辑头顺序（同样按 专辑艺术家 → 年代 → 专辑名）。
+   - 「专辑」视图的专辑头顺序（同样按 专辑艺术家 → 年代降序 → 专辑名）。
    - 「艺术家」「流派」视图组内跨专辑的曲目顺序（同样按上述完整链，保证同专辑曲目连续）。
    - `#` 列排序（`sortColumn == .trackNumber`）沿用同一自然顺序链（当前是 艺人 → 专辑 → 碟 → 轨）。
    - `.mood` 视图保持按频道/节奏排序不变；`.stats`、历史、最常播放不变；其它列头排序（标题/专辑/艺术家/流派等）保持现有次键不变。
@@ -21,9 +21,9 @@
    - `RootView` 里的 `player.onTrackStarted` 改为调用 `store.trackDidStart(track)`，覆盖双击、右键播放、上一首/下一首、自动播完切歌、随机、单曲循环、会话恢复后 resume 等所有 `PlayerEngine.start(_:)` 路径（会话恢复本身已直接设置 selectedTrackID）。
    - 手动单击其它行仍可移开选中高亮；下一次曲目开始播放时自动回到正在播放行。
 4. 自检更新（`SelfTest.swift`）：
-   - `libraryOrdered` 改为新链（含未知年份排最后）。
+   - `libraryOrdered` 改为新链（年代降序、未知年份排最后）。
    - `checkArtistGroups` 改为按新链校验组内顺序（含专辑块连续）。
-   - `checkDiscOrder` 扩展合成数据覆盖 专辑艺术家 → 年代 → 专辑名 → Disc/Track 与未知年份排最后。
+   - `checkDiscOrder` 扩展合成数据覆盖 专辑艺术家 → 年代降序 → 专辑名 → Disc/Track 与未知年份排最后。
    - 新增 `checkPlayingSelection`：构造两首示例曲目，`player.onTrackStarted = { store.trackDidStart($0) }`；播放第一首后 `selectedTrackID` 跟随；下一首后跟随第二首；手动改选第一首后再次切歌回到正在播放行；并断言播放计数累加。接入汇总 `playingselection=`，自检 42 → 43 项。
 5. README 同步：排序说明、`#` 列排序表、「跟随播放滚动」段落（选中行现在跟随播放）、自检项数 42 → 43。
 
