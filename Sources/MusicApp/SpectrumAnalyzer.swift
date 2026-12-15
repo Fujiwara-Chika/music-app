@@ -37,7 +37,6 @@ final class SpectrumAnalyzer {
     private var realPart = [Float](repeating: 0, count: SpectrumAnalyzer.fftSize / 2)
     private var imagPart = [Float](repeating: 0, count: SpectrumAnalyzer.fftSize / 2)
     private var bandTargetsScratch = [CGFloat](repeating: 0, count: SpectrumAnalyzer.bandCount)
-    private var smoothed = [CGFloat](repeating: 0, count: SpectrumAnalyzer.bandCount)
     private var bandRanges: [(lower: Int, upper: Int)] = []
 
     // MARK: - Lifecycle
@@ -47,7 +46,6 @@ final class SpectrumAnalyzer {
             guard let self else { return }
             self.file = try? AVAudioFile(forReading: url)
             guard let file = self.file else {
-                self.smoothed = Array(repeating: 0, count: Self.bandCount)
                 self.blockStartFrame = -1
                 self.blockLength = 0
                 return
@@ -63,7 +61,6 @@ final class SpectrumAnalyzer {
             guard let self else { return }
             self.file = nil
             self.format = nil
-            self.smoothed = Array(repeating: 0, count: Self.bandCount)
             self.blockStartFrame = -1
             self.blockLength = 0
         }
@@ -85,7 +82,9 @@ final class SpectrumAnalyzer {
 
     // MARK: - Sampling
 
-    /// Must run on `queue` (it mutates the smoothing and block-cache state).
+    /// Must run on `queue` (it mutates the decoded block-cache state).
+    /// Returns the raw target bands; attack/release and peak ballistics live in
+    /// the view's 60 fps `SpectrumMeterModel`.
     private func sampleBands(at time: Double) -> [CGFloat] {
         let zeros: [CGFloat] = Array(repeating: 0, count: Self.bandCount)
         guard let file, let block = blockBuffer else { return zeros }
@@ -131,13 +130,7 @@ final class SpectrumAnalyzer {
         }
 
         let targets = bandTargets()
-        for index in 0..<Self.bandCount {
-            let target = targets[index]
-            // Fast attack, slow release — the way a hardware meter behaves.
-            let rate: CGFloat = target > smoothed[index] ? 0.65 : 0.14
-            smoothed[index] += (target - smoothed[index]) * rate
-        }
-        return smoothed
+        return Array(targets)
     }
 
     private func bandTargets() -> [CGFloat] {

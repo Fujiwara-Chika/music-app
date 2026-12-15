@@ -99,6 +99,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func setUIVisible(_ visible: Bool) {
         guard visible != uiIsVisible else { return }
         uiIsVisible = visible
+        bands.isVisible = visible
         // Catch the UI up immediately so the bar is not stale on the way back in.
         if visible { tick() }
     }
@@ -108,11 +109,11 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var player: AVAudioPlayer?
     private var queue: [Track] = []
     private var timer: Timer?
+    private var spectrumTimer: Timer?
     private var simulatedClock: TimeInterval = 0
     /// Real FFT of the audio at the playhead (see SpectrumAnalyzer).
     private let analyzer = SpectrumAnalyzer()
     private var isAnalysisInFlight = false
-    private var lastAnalysisAt = Date.distantPast
     /// Set once a track has handed over to the next one, so the timer and the
     /// player delegate cannot both advance on the same ending.
     private var endHandled = false
@@ -364,11 +365,18 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        let s = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.spectrumTick() }
+        }
+        RunLoop.main.add(s, forMode: .common)
+        spectrumTimer = s
     }
 
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+        spectrumTimer?.invalidate()
+        spectrumTimer = nil
     }
 
     private func tick() {
@@ -386,7 +394,6 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             // (the whole window plus every visible row) on every tick.
             let reported = player.duration
             if reported > 0, abs(reported - duration) > 0.05 { duration = reported }
-            requestSpectrum()
             // AVAudioPlayer resets currentTime to 0 once it reaches the end, so
             // the position alone cannot tell us the track finished — the delegate
             // above is the reliable signal. This branch only catches players that
@@ -442,13 +449,14 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     /// Asks the analyser for the bands at the current playhead. One request is
     /// in flight at a time so a slow disk read cannot pile up.
+    private func spectrumTick() {
+        guard isPlaying, uiIsVisible, let track = currentTrack, track.url != nil else { return }
+        requestSpectrum()
+    }
+
+    /// Asks the analyser for the raw target bands at the current playhead. One
+    /// request is in flight at a time so a slow disk read cannot pile up.
     private func requestSpectrum() {
-        // 12 Hz is plenty for the LED meter and roughly halves the decode cost:
-        // every sample needs a seek + AAC decode in the analyser. Measured while
-        // playing a real track: 20 Hz ≈ +5% CPU, 12 Hz ≈ +2%, and 8 Hz bought
-        // nothing measurable over 12, so the meter's appearance is the limit.
-        guard Date().timeIntervalSince(lastAnalysisAt) >= 1.0 / 12.0 else { return }
-        lastAnalysisAt = Date()
         guard !isAnalysisInFlight, let track = currentTrack, track.url != nil else { return }
         isAnalysisInFlight = true
         let position = progress

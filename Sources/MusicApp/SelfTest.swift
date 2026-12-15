@@ -173,6 +173,7 @@ enum SelfTest {
         let okLyricsController = checkLyricsController()
         let okLyricsFont = checkAppearanceLyricsFont()
         let okPlayingSelection = checkPlayingSelection()
+        let okSpectrumPhysics = checkSpectrumPhysics()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -194,8 +195,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics))")
         exit(ok ? 0 : 1)
     }
 
@@ -2118,6 +2119,54 @@ enum SelfTest {
         }
         player.stop()
         return true
+    }
+
+    private static func checkSpectrumPhysics() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: spectrum-physics FAIL \(label)") }
+        }
+        let model = SpectrumMeterModel()
+        let cols = SpectrumAnalyzer.bandCount
+        var targets = [CGFloat](repeating: 0, count: cols)
+        var now = Date(timeIntervalSinceReferenceDate: 1000)
+
+        // 首帧直接采用目标
+        targets[0] = 1
+        model.advance(now: now, targets: targets)
+        expect(abs(model.levels[0] - 1) < 0.001, "first frame adopts target")
+        expect(abs(model.peaks[0] - 1) < 0.001, "first frame peak")
+
+        // release：50ms 后仍在 0.75...0.95 之间
+        targets[0] = 0
+        now = now.addingTimeInterval(0.05)
+        model.advance(now: now, targets: targets)
+        let after50ms = model.levels[0]
+        expect(after50ms > 0.75 && after50ms < 0.95, "release 50ms got \(after50ms)")
+        expect(abs(model.peaks[0] - 1) < 0.001, "peak holds at top")
+
+        // 以 60fps 再走 45 帧（共约 0.8s），峰值应已开始下落但仍高于柱高
+        for _ in 0..<45 {
+            now = now.addingTimeInterval(1.0 / 60.0)
+            model.advance(now: now, targets: targets)
+        }
+        expect(model.peaks[0] < 0.999 && model.peaks[0] > model.levels[0], "peak falls after hold")
+
+        // dt 钳制：10s 跳跃等同于 0.05s 一步，结果保持有效
+        now = now.addingTimeInterval(10)
+        model.advance(now: now, targets: targets)
+        expect(model.levels[0] >= 0 && model.levels[0] < 0.2, "clamped large step decays")
+        expect(model.peaks[0] >= model.levels[0], "peak never below level")
+
+        // attack：从 0 开始 50ms 后快速上升
+        model.reset()
+        var t = Date(timeIntervalSinceReferenceDate: 2000)
+        model.advance(now: t, targets: targets)   // targets[0] == 0
+        targets[0] = 1
+        t = t.addingTimeInterval(0.05)
+        model.advance(now: t, targets: targets)
+        expect(model.levels[0] > 0.85, "attack fast within 50ms got \(model.levels[0])")
+        return ok
     }
 
     private static func wait(until condition: () -> Bool, timeout: TimeInterval) {
