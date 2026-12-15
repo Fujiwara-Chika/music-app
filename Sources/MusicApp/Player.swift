@@ -80,7 +80,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         set { clock.progress = newValue }
     }
 
-    /// 56 smoothed spectrum values in 0...1, for the visualiser.
+    /// 56 raw spectrum target values in 0...1, for the visualiser.
     var spectrum: [CGFloat] {
         get { bands.values }
         set { bands.values = newValue }
@@ -100,8 +100,13 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard visible != uiIsVisible else { return }
         uiIsVisible = visible
         bands.isVisible = visible
-        // Catch the UI up immediately so the bar is not stale on the way back in.
-        if visible { tick() }
+        if visible {
+            if isPlaying { startSpectrumTimer() }
+            // Catch the UI up immediately so the bar is not stale on the way back in.
+            tick()
+        } else {
+            stopSpectrumTimer()
+        }
     }
 
     // MARK: Private
@@ -365,6 +370,19 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
+        if uiIsVisible { startSpectrumTimer() }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+        stopSpectrumTimer()
+    }
+
+    /// The 30 Hz analysis timer only runs while a real track is playing and the
+    /// window is visible; occlusion stops it so nothing ticks for an unseen window.
+    private func startSpectrumTimer() {
+        guard spectrumTimer == nil else { return }
         let s = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.spectrumTick() }
         }
@@ -372,9 +390,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         spectrumTimer = s
     }
 
-    private func stopTimer() {
-        timer?.invalidate()
-        timer = nil
+    private func stopSpectrumTimer() {
         spectrumTimer?.invalidate()
         spectrumTimer = nil
     }

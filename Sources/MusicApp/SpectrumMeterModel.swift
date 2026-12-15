@@ -34,6 +34,9 @@ final class SpectrumMeterModel: ObservableObject {
         hold = Array(repeating: 0, count: columns)
         fallSpeed = Array(repeating: 0, count: columns)
         lastTime = nil
+        // Redraw even when the TimelineView is paused (e.g. after Stop) so the
+        // meter visibly flattens instead of keeping its last lit frame.
+        objectWillChange.send()
     }
 
     func advance(now: Date, targets: [CGFloat]) {

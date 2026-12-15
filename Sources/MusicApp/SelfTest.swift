@@ -2166,6 +2166,9 @@ enum SelfTest {
         t = t.addingTimeInterval(0.05)
         model.advance(now: t, targets: targets)
         expect(model.levels[0] > 0.85, "attack fast within 50ms got \(model.levels[0])")
+
+        model.reset()
+        expect(model.levels.allSatisfy { $0 == 0 } && model.peaks.allSatisfy { $0 == 0 }, "reset zeroes meter")
         return ok
     }
 

@@ -23,10 +23,10 @@ final class SpectrumAnalyzer {
     private var magnitudes: [Float] = []
     // Scratch for the FFT: allocated once in `makeSetup`. A 20 Hz meter used to
     // allocate a PCM buffer plus four arrays per tick; nothing here grows.
-    /// A larger decoded window, reused across requests. The meter asks ~12×/s but
-    /// the playhead advances only ~46 ms per FFT frame, so re-seeking and
-    /// re-decoding the file for every request was the whole cost of the analyser.
-    /// Decoding half a second at a time lets one read serve ~6 requests; a seek
+    /// A larger decoded window, reused across requests. The meter asks ~30×/s and
+    /// the playhead advances ~33 ms per request, so re-seeking and re-decoding
+    /// the file for every request was the whole cost of the analyser. Decoding
+    /// half a second at a time lets one read serve ~15 requests; a seek
     /// (scratch, next track) simply refills the window from the new position.
     private var blockBuffer: AVAudioPCMBuffer?
     private var blockStartFrame: AVAudioFramePosition = -1

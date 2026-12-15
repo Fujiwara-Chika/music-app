@@ -16,20 +16,25 @@ struct SpectrumView: View {
     private var paused: Bool { !cursor.isPlaying || !bands.isVisible }
 
     var body: some View {
-        if RenderMode.isOffscreen {
-            Canvas { context, size in
-                let levels = Self.clamped(bands.values)
-                Self.draw(context: &context, size: size, levels: levels,
-                          peaks: Array(repeating: 0, count: Spectrum.columns))
-            }
-        } else {
-            TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
+        Group {
+            if RenderMode.isOffscreen {
                 Canvas { context, size in
-                    meter.advance(now: timeline.date, targets: bands.values)
-                    Self.draw(context: &context, size: size,
-                              levels: meter.levels, peaks: meter.peaks)
+                    let levels = Self.clamped(bands.values)
+                    Self.draw(context: &context, size: size, levels: levels,
+                              peaks: Array(repeating: 0, count: Spectrum.columns))
+                }
+            } else {
+                TimelineView(.animation(minimumInterval: nil, paused: paused)) { timeline in
+                    Canvas { context, size in
+                        meter.advance(now: timeline.date, targets: bands.values)
+                        Self.draw(context: &context, size: size,
+                                  levels: meter.levels, peaks: meter.peaks)
+                    }
                 }
             }
+        }
+        .onChange(of: cursor.isPlaying) { _, playing in
+            if !playing { meter.reset() }
         }
     }
 
