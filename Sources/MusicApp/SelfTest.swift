@@ -172,6 +172,7 @@ enum SelfTest {
         let okLyricsSidecar = checkLyricsSidecar()
         let okLyricsController = checkLyricsController()
         let okLyricsFont = checkAppearanceLyricsFont()
+        let okPlayingSelection = checkPlayingSelection()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -193,8 +194,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection))")
         exit(ok ? 0 : 1)
     }
 
@@ -2025,6 +2026,42 @@ enum SelfTest {
         expect(abs(AppearanceSettings(defaults: overrideSuite).lyricsFontSize - 10.5) < 0.001,
                "override not persisted")
         return ok
+    }
+
+    private static func checkPlayingSelection() -> Bool {
+        let store = makeStore()
+        let a = Track(title: "First", artist: "A", albumArtist: "A", album: "Album",
+                      trackNumber: 1, duration: 30)
+        let b = Track(title: "Second", artist: "A", albumArtist: "A", album: "Album",
+                      trackNumber: 2, duration: 30)
+        store.tracks = [a, b]
+        let player = PlayerEngine(defaults: playerDefaults)
+        player.playMode = .repeatAll
+        player.onTrackStarted = { track in store.trackDidStart(track) }
+        store.selectedTrackID = b.id
+
+        player.play(a, in: [a, b])
+        guard store.selectedTrackID == a.id else {
+            print("selftest: playing selection FAIL start did not select playing track")
+            return false
+        }
+        player.next()
+        guard store.selectedTrackID == b.id else {
+            print("selftest: playing selection FAIL next did not select new track")
+            return false
+        }
+        store.selectedTrackID = a.id
+        player.next()
+        guard store.selectedTrackID == a.id else {
+            print("selftest: playing selection FAIL wrap did not select playing track")
+            return false
+        }
+        guard (store.track(id: a.id)?.playCount ?? 0) >= 2 else {
+            print("selftest: playing selection FAIL play count did not follow starts")
+            return false
+        }
+        player.stop()
+        return true
     }
 
     private static func wait(until condition: () -> Bool, timeout: TimeInterval) {

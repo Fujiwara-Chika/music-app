@@ -383,10 +383,9 @@ struct RootView: View {
         // Play counts and the history / most-played sides of the sidebar feed off
         // this callback; without it they stay empty no matter how much you play.
         player.onTrackStarted = { track in
-            store.notePlay(track)
-            // Auto-advance at the end of a song (and explicit next/previous) keeps
-            // the playing row in view instead of leaving the list where it was.
-            store.reveal(trackID: track.id)
+            // Selection follows the playing track (manual play, next/previous,
+            // auto-advance); reveal still honours follow-playback scroll.
+            store.trackDidStart(track)
         }
 
         // The cached library is ready before `onAppear`, so the count observer

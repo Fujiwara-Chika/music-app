@@ -21,7 +21,7 @@
 | 显示 | 配色跟随封面、背景模糊与透明度滑块（各层表面半透明，背后是那张模糊封面）、歌词字号滑块（8–20pt）、真实频谱 |
 | 歌词 | 同名 `.lrc` → 内嵌标签 → 网易云在线自动获取并缓存；逐行高亮、自动居中滚动、点击行跳转进度；菜单「歌词 → 搜索歌词…」（`⇧⌘L`）手动换词（手选优先并持久化） |
 | 交互 | 星级评分、勾选、右键菜单、拖放窗口、空格播放/暂停、系统媒体键（F7/F8/F9）与 Control Center、菜单项（`⌘O` / `⌘R` / `⌘→` / `⇧⌘M`） |
-| 工程 | 42 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
+| 工程 | 43 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
 
 ## 还没做的
 
@@ -80,7 +80,7 @@ open build/音乐.app
 - **播放**：AVAudioPlayer 播放真实文件，示例曲目用模拟时钟；支持进度拖动、音量拖动、随机、循环（off / all / one）。
 - **播放历史 / 最常播放**：按播放次数自动排序，`notePlay` 在开始播放时累计。
 - **评分与勾选**：右侧面板点星修改评分，表格状态列可勾选曲目。
-- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 42 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
+- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 43 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
 - **原生窗口外框**：用系统红绿灯、`Picker(.segmented)` 视图切换、标准下拉菜单与 SF Symbols 工具栏按钮，窗口标题栏透明、内容延伸到顶部；**拖动窗口只在顶栏中间那块空白处**（见下）。
 - **自绘矢量图标（仅底部播放控制）**：上一首 / 播放 / 下一首 / 停止 / 播放模式仍用 SwiftUI `Canvas` 按参考图手写路径绘制（`Views/SkinIcons.swift`，约 170 行），线宽随缩放保持恒定，配合参考图里 32pt 圆环、3px 轨道的规格。
 
@@ -156,7 +156,7 @@ open build/音乐.app
 - 菜单栏「播放 → 播放模式」里有同样的四项（带勾），`⇧⌘M` 直接切换。
 - 模式选择记在 `UserDefaults`（`player.playMode`），重开 App 还是上次那个。
 - **一首播完自动接下一首**：由 `AVAudioPlayerDelegate.audioPlayerDidFinishPlaying` 触发（不是靠比较播放进度——`AVAudioPlayer` 放完会把 `currentTime` 归零，靠进度判断会永远等不到），`endHandled` 闸门保证一次结束只换一次曲，手动暂停不会被误判成播完。
-- 顺序 / 列表循环 / 随机下切歌时，表格会自动滚动到新的播放行（「跟随播放滚动」可关）；选中行不跟着跳，方便你继续翻列表。
+- 顺序 / 列表循环 / 随机下切歌时，选中行自动切到正在播放的曲目，并按「跟随播放滚动」滚动到它（关掉开关只停滚动，选中行照样跟随）。手动点选别的行可临时移开，下一首开始又会回到正在播放。
 
 ## 参考实现（foobox / foobar2000）规格
 

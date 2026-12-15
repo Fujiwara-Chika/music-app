@@ -924,6 +924,15 @@ final class LibraryStore: ObservableObject {
         if checkedIDs.contains(id) { checkedIDs.remove(id) } else { checkedIDs.insert(id) }
     }
 
+    /// The player started `track` (manual play, next/previous, auto-advance,
+    /// shuffle, repeat, resume): make it the selected row, bump the play count
+    /// and scroll it into view when follow-playback is on.
+    func trackDidStart(_ track: Track) {
+        selectedTrackID = track.id
+        notePlay(track)
+        reveal(trackID: track.id)
+    }
+
     func notePlay(_ track: Track) {
         guard let idx = tracks.firstIndex(where: { $0.id == track.id }) else { return }
         tracks[idx].playCount += 1
