@@ -22,7 +22,8 @@ struct NowPlayingPanel: View {
         static let coverGap: CGFloat = 27          // cover bottom -> rating row
         static let ratingGap: CGFloat = 6          // rating row -> title
         static let titleGap: CGFloat = 12          // title -> format line
-        static let lyricsBottom: CGFloat = 8       // lyrics block -> spectrum
+        static let lyricsTop: CGFloat = 14         // metadata -> lyrics block
+        static let lyricsBottom: CGFloat = 14      // lyrics block -> spectrum
         static let spectrumHeight: CGFloat = 36
     }
 
@@ -102,6 +103,7 @@ struct NowPlayingPanel: View {
 
                 LyricsView(track: track)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, Layout.lyricsTop)
                     .padding(.bottom, Layout.lyricsBottom)
 
                 SpectrumView()
