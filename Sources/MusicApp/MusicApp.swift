@@ -266,6 +266,13 @@ struct RootView: View {
             // Start the meter/clock paused-or-not in step with what is actually on
             // screen; the notifications below keep it that way.
             syncUIVisibility()
+            player.setAppActive(NSApp.isActive)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            player.setAppActive(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            player.setAppActive(false)
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { note in
             guard let window = note.object as? NSWindow, window.canBecomeKey else { return }
