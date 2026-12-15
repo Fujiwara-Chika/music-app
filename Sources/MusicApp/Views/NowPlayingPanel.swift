@@ -10,6 +10,7 @@ struct NowPlayingPanel: View {
     @EnvironmentObject private var store: LibraryStore
 @EnvironmentObject private var artworkTicker: ArtworkTicker
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var appearance: AppearanceSettings
 
     /// Ratings applied to a track that is playing but is not part of the library.
     /// (Imported tracks live in the library, so this is only a safety net.)
@@ -104,10 +105,12 @@ struct NowPlayingPanel: View {
                 LyricsView(track: track)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, Layout.lyricsTop)
-                    .padding(.bottom, Layout.lyricsBottom)
+                    .padding(.bottom, appearance.showsSpectrum ? Layout.lyricsBottom : 0)
 
-                SpectrumView()
-                    .frame(height: Layout.spectrumHeight)
+                if appearance.showsSpectrum {
+                    SpectrumView()
+                        .frame(height: Layout.spectrumHeight)
+                }
             }
             .padding(.horizontal, Layout.horizontalPadding)
             .padding(.top, Layout.topPadding)

@@ -17,6 +17,7 @@ final class AppearanceSettings: ObservableObject {
         static let columns = "layout.columnWidths"
         static let notify = "appearance.notifyOnTrackChange"
         static let lyricsFontSize = "appearance.lyricsFontSize"
+        static let showsSpectrum = "appearance.showsSpectrum"
     }
 
     static let opacityRange: ClosedRange<Double> = 0.4...1.0
@@ -74,6 +75,15 @@ final class AppearanceSettings: ObservableObject {
         }
     }
 
+    /// Whether the now-playing panel shows the spectrum strip. Off hands its
+    /// height to the lyrics block instead.
+    @Published var showsSpectrum: Bool {
+        didSet {
+            guard !isApplyingOverride else { return }
+            defaults.set(showsSpectrum, forKey: Key.showsSpectrum)
+        }
+    }
+
     func setColumnWidth(_ width: Double, for key: String) {
         guard let minimum = SongTableColumns.minimums[key] else { return }
         var next = columnWidths
@@ -117,6 +127,7 @@ final class AppearanceSettings: ObservableObject {
             defaults.object(forKey: Key.lyricsFontSize) as? Double ?? Self.defaultLyricsFontSize,
             to: Self.lyricsFontRange
         )
+        showsSpectrum = defaults.object(forKey: Key.showsSpectrum) as? Bool ?? true
     }
 
     /// True while `applyLaunchOverrides` runs: an override is for this launch
@@ -139,6 +150,9 @@ final class AppearanceSettings: ObservableObject {
         if let index = arguments.firstIndex(of: "--lyrics-font-size"), index + 1 < arguments.count,
            let value = Double(arguments[index + 1]) {
             lyricsFontSize = Self.clamp(value, to: Self.lyricsFontRange)
+        }
+        if arguments.contains("--hide-spectrum") {
+            showsSpectrum = false
         }
         if let index = arguments.firstIndex(of: "--column-widths"), index + 1 < arguments.count {
             for pair in arguments[index + 1].split(separator: ",") {
