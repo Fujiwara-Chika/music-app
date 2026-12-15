@@ -2169,6 +2169,27 @@ enum SelfTest {
 
         model.reset()
         expect(model.levels.allSatisfy { $0 == 0 } && model.peaks.allSatisfy { $0 == 0 }, "reset zeroes meter")
+
+        // 亚格几何：连续高度 + 部分亮格 + 连续峰值帽
+        var levels = [CGFloat](repeating: 0, count: SpectrumStyle.columns)
+        var peaks = [CGFloat](repeating: 0, count: SpectrumStyle.columns)
+        levels[0] = 0.5
+        let half = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
+        expect(half.fullCells[0] == 10, "subcell full cells got \(half.fullCells[0])")
+        expect(abs(half.partial[0] - 0.6) < 0.001, "subcell partial got \(half.partial[0])")
+        expect(half.peakPositions[0] == nil, "peak hidden when <= value+0.02")
+        levels[0] = 1
+        let full = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
+        expect(full.fullCells[0] == 20 && full.partial[0] == 0, "full cell has no partial")
+        levels[0] = 0.2
+        peaks[0] = 0.8
+        let lifted = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
+        expect(abs((lifted.peakPositions[0] ?? -1) - 16) < 0.001, "continuous peak position got \(String(describing: lifted.peakPositions[0]))")
+        levels[0] = 2
+        peaks[0] = -1
+        let clamped = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
+        expect(clamped.fullCells[0] == 20 && clamped.partial[0] == 0, "layout clamps levels")
+        expect(clamped.peakPositions[0] == nil, "layout clamps peaks")
         return ok
     }
 
