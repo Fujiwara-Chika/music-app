@@ -226,7 +226,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func apply(_ snapshot: LibrarySnapshot) {
-        NSLog("音乐: library cache hit – %d tracks (%@)", snapshot.tracks.count, snapshot.folderPath)
+        NSLog("Nocturne: library cache hit – %d tracks (%@)", snapshot.tracks.count, snapshot.folderPath)
         activeFolderPath = snapshot.folderPath
         tracks = snapshot.tracks
         lastCompleteTracks = snapshot.tracks
@@ -915,7 +915,7 @@ final class LibraryStore: ObservableObject {
             }
             if done > 0 {
                 artworkTicker.bump(album: "")
-                NSLog("音乐: upgraded %d cached covers", done)
+                NSLog("Nocturne: upgraded %d cached covers", done)
             }
         }
     }
@@ -1282,7 +1282,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func scan(folder: URL) async {
-        NSLog("音乐: scanning %@", folder.path)
+        NSLog("Nocturne: scanning %@", folder.path)
         // A new scan supersedes whatever is running: bump the generation so the
         // previous pass stops committing rows and never writes its snapshot.
         scanGeneration &+= 1
@@ -1417,7 +1417,7 @@ final class LibraryStore: ObservableObject {
         // the sidebar shows the progress.
         let ordered = await enrichMood(slots.compactMap { $0 })
         scheduleMemoryRelief()
-        NSLog("音乐: scan finished in %.1fs — %d files, %d parsed, %d reused",
+        NSLog("Nocturne: scan finished in %.1fs — %d files, %d parsed, %d reused",
               Date().timeIntervalSince(started), ordered.count, parsed, reused)
 
         // Stamp each album with its disc count so the table can show "2-03"
@@ -1560,7 +1560,7 @@ final class LibraryStore: ObservableObject {
                 if moodDone % 16 == 0 { await Task.yield() }
             }
         }
-        NSLog("音乐: mood analysis finished in %.1fs — %d tracks", Date().timeIntervalSince(started), todo.count)
+        NSLog("Nocturne: mood analysis finished in %.1fs — %d tracks", Date().timeIntervalSince(started), todo.count)
         return result
     }
 

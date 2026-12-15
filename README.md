@@ -1,4 +1,4 @@
-# 音乐 — 极简音乐播放器
+# Nocturne — 极简音乐播放器
 
 一个为 macOS 写的**极简音乐播放器**，灵感来自 **Foobar2000**（dream7180 的美化版皮肤）。
 
@@ -41,17 +41,17 @@
 
 ```bash
 ./build.sh                 # swift build -c release + 组装 .app
-open build/音乐.app
+open build/Nocturne.app
 ```
 
-`build.sh` 会生成 `build/音乐.app`（ad-hoc 签名，可直接双击运行，图标见 `Resources/AppIcon.icns`）。
+`build.sh` 会生成 `build/Nocturne.app`（ad-hoc 签名，可直接双击运行，图标见 `Resources/AppIcon.icns`）。改名为 Nocturne 后 bundle id（`local.aria.music`）与缓存目录保持不变，原有资料库缓存、统计、设置和歌词缓存都能继续使用。
 
 应用图标：原图在 `Assets/appicon-source-mockup.jpg`（一张带有「Music Player」版式的效果图），由 `tools/make-appicon.py` 排版成 `Resources/AppIcon.icns`。效果图里的图标带拍摄背景和投影，脚本用超椭圆（n=5）沿图标的圆角边缘切开、抠掉背景，再按 macOS 图标网格把圆角矩形重排到画布 **83%**（系统 App 实测 82.8%），最后生成 16/32/64/128/256/512/1024 共 10 个尺寸——缩放走预乘 alpha，小尺寸不会出现白边。用效果图里的图标时只要给一条命令：`python3 tools/make-appicon.py 效果图.jpg --crop x,y,边长`。
 
 ## 打包成 DMG
 
 ```bash
-./tools/make-dmg.sh          # → build/音乐-<版本>.dmg（约 4 MB）
+./tools/make-dmg.sh          # → build/Nocturne-<版本>.dmg（约 4 MB）
 ```
 
 - **只出 arm64**：`swift build -c release` 的默认目标就是本机架构，`lipo -info` 只会看到 `arm64`。这个项目不做 Intel 兼容，也不接受 universal 二进制。
@@ -136,9 +136,9 @@ open build/音乐.app
 - 连按 ⌘→ 只弹最后一条（220ms 去抖）。恢复会话打开就停在暂停状态的「正在播放」那首不弹；空资料库启动后用户点的第一首会正常弹（是否播放由 `isPlaying` 判定，而不是「是不是启动后第一首」）。`--autoplay` 截图路径不出横幅。
 - **通知中心只保留最新一条**：每条通知用**独立** identifier（`now-playing.<序号>`），先按 identifier 删掉上一条再 `add` 新的。不用固定 identifier 是因为「同 id 再 add」会被系统当成 *update*、前台不弹横幅；独立 id 保证一定弹，而「只留一条」由删除上一条保证。启动时 `attach()` 一次性 `removeAllDeliveredNotifications()` 清掉上次残留。
 - `⋯` 面板底部有「切歌时显示通知」开关（`appearance.notifyOnTrackChange`，默认开）。
-- 诊断：`open build/音乐.app --args --notify-test` 会打印 `authorization` / `alertStyle` / `add` 结果，用两个不同 id 连发两条（发第二条前按 id 删掉第一条）后断言 `delivered=1`（只留最新那条），用来区分「系统拒收」和「我们没发」；`--notify-count` 只读，打印当前通知中心里有几条、标题是什么。
+- 诊断：`open build/Nocturne.app --args --notify-test` 会打印 `authorization` / `alertStyle` / `add` 结果，用两个不同 id 连发两条（发第二条前按 id 删掉第一条）后断言 `delivered=1`（只留最新那条），用来区分「系统拒收」和「我们没发」；`--notify-count` 只读，打印当前通知中心里有几条、标题是什么。
 - 无窗口自检 `--self-test` 里的 `schedulenotify` 项直接驱动调度：用 `onAnnounce` 钩子替代真实投递，断言「恢复会话暂停态不弹」「空库首播会弹」「同曲重复不重弹」「快速切歌只弹最后一首」。
-- 验证陷阱：前台横幅**只在通过 LaunchServices 启动时出现**（`open build/音乐.app` 或双击）；直接跑 `build/音乐.app/Contents/MacOS/Music` 会调用委托的 `willPresent`，但系统不弹。排查「为什么没横幅」要先用 `open` 启动。
+- 验证陷阱：前台横幅**只在通过 LaunchServices 启动时出现**（`open build/Nocturne.app` 或双击）；直接跑 `build/Nocturne.app/Contents/MacOS/Music` 会调用委托的 `willPresent`，但系统不弹。排查「为什么没横幅」要先用 `open` 启动。
 
 ## 播放模式
 
@@ -244,7 +244,7 @@ open build/音乐.app
 - 封面透得越多越需要压暗，否则亮色唱片封面上文字会糊：背景层的黑色遮罩由固定 22% 改成 `0.22 + (1 - 透明度) × 0.45`。
 - 窗口本身还是不透明窗口：透出来的是**窗口内**那张模糊封面，桌面不会透进来。想连桌面一起透，需要把窗口改成 `isOpaque = false` 并去掉 `WindowGroup` 的不透明底色（这一版没做，因为封面的模糊层本身就是为了当背景用的）。
 - 封面是异步解码的，背景层自己持有 `@State`，封面到了会补上，不会一直空白。
-- 命令行也能直接钉住某个观感，方便截图/复现：`open build/音乐.app --args --opacity 0.8 --blur 50`。这类开关**只作用于本次启动**，不会写回 `UserDefaults`（早期版本会，导致截图脚本顺手改了你的滑块）。
+- 命令行也能直接钉住某个观感，方便截图/复现：`open build/Nocturne.app --args --opacity 0.8 --blur 50`。这类开关**只作用于本次启动**，不会写回 `UserDefaults`（早期版本会，导致截图脚本顺手改了你的滑块）。
 
 ## 三栏与列宽
 
@@ -273,8 +273,8 @@ open build/音乐.app
 顶部测的时候两者 CPU 都是 24–29%，看不出差别——差别只在深度上出现。所以默认换成了 NSTableView，`--swiftui-table` 可以切回旧实现对照：
 
 ```bash
-open build/音乐.app --args --swiftui-table        # 旧容器
-open build/音乐.app --args --scroll-fraction 0.5  # 调试：直接跳到列表 50% 处
+open build/Nocturne.app --args --swiftui-table        # 旧容器
+open build/Nocturne.app --args --scroll-fraction 0.5  # 调试：直接跳到列表 50% 处
 ```
 
 那条路上踩到的两个坑（已修）：view-based `NSTableView` 的 `scrollRowToVisible` 对自定义行高无效，改成手动 `contentView.scroll(to:)`；行视图用 `.task` 各自取缩略图，封面解码完成只重绘那一行，不再触发整表重建。
@@ -352,7 +352,7 @@ selftest: derived cache — memoised=true selection-stable=true rebuild-once=tru
 **测量方法**（可复现）
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music &          # 先让 App 跑起来
+./build/Nocturne.app/Contents/MacOS/Music &          # 先让 App 跑起来
 ./tools/scroll 900 400 8 300 10 &                # 合成 300 次滚轮事件
 sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread 的 idle/busy
 ```
@@ -389,7 +389,7 @@ sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread
 
 ```bash
 mkdir -p /tmp/mmusic /tmp/mcache && cp 某目录/*.m4a /tmp/mmusic/
-MUSIC_CACHE_DIR=/tmp/mcache ./build/音乐.app/Contents/MacOS/Music --import /tmp/mmusic --autoplay 30 &
+MUSIC_CACHE_DIR=/tmp/mcache ./build/Nocturne.app/Contents/MacOS/Music --import /tmp/mmusic --autoplay 30 &
 top -l 10 -s 1 -pid $(pgrep -f 'MacOS/Music --import') -stats pid,cpu
 ```
 
@@ -477,7 +477,7 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 ### 无窗口自检
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music --self-test [音乐文件夹]
+./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]
 ```
 
 不开窗口，直接跑「扫描 → 读内嵌封面 → 播放 → 暂停」并打印报告，用于验证真实文件链路。默认扫描 `~/Music/Plex`，实测 **5,806 首 / 1,020 张专辑 / 1,019 张内嵌封面**，播放与暂停均通过。
@@ -487,8 +487,8 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 ### 离屏渲染图标 / transport
 
 ```bash
-./build/音乐.app/Contents/MacOS/Music --render-icons /tmp/modes.png
-./build/音乐.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2   # 2 = 单曲循环
+./build/Nocturne.app/Contents/MacOS/Music --render-icons /tmp/modes.png
+./build/Nocturne.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2   # 2 = 单曲循环
 ```
 
 不打开窗口，用 `ImageRenderer` 把播放模式的四个图标、或整条 transport（可指定模式 0–3）渲染成 PNG。改图标形状时靠它核对，不用抢占屏幕。
@@ -498,7 +498,7 @@ MUSIC_IMPORT="$HOME/Music/Plex" MUSIC_WAIT=20 ./tools/shot.sh Assets/shot-real.p
 `--autoplay [秒数]` 启动时会让示例曲目「キズナ」自动播放（可选先跳到第 N 秒），便于截出与参考图一致的播放中状态（含频谱）：
 
 ```bash
-open build/音乐.app --args --autoplay 20
+open build/Nocturne.app --args --autoplay 20
 MUSIC_AUTOPLAY=20 ./tools/shot.sh Assets/shot-playing.png   # 或直接出图
 ```
 

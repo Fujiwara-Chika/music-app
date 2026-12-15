@@ -1,7 +1,7 @@
 #!/bin/bash
-# Builds 音乐.app (arm64 only) and packs it into a distributable DMG.
+# Builds Nocturne.app (arm64 only) and packs it into a distributable DMG.
 #
-#   ./tools/make-dmg.sh                 → build/音乐-<version>.dmg
+#   ./tools/make-dmg.sh                 → build/Nocturne-<version>.dmg
 #
 # The app is ad-hoc signed (no Developer ID on this machine), so the receiving
 # Mac has to get past Gatekeeper once. The DMG ships a tiny "首次打开.command"
@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
-APP_NAME="音乐"
+APP_NAME="Nocturne"
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Resources/Info.plist 2>/dev/null || echo 1.0)"
 DMG="$ROOT/build/$APP_NAME-$VERSION.dmg"
 STAGE="$ROOT/build/dmg"
@@ -60,12 +60,12 @@ cat > "$STAGE/首次打开.command" <<'SCRIPT'
 # 把失败原因留在窗口里。双击即可。
 cd "$(dirname "$0")" || exit 1
 
-APP="$(pwd)/音乐.app"
-if [ -d "/Applications/音乐.app" ]; then
-    APP="/Applications/音乐.app"
+APP="$(pwd)/Nocturne.app"
+if [ -d "/Applications/Nocturne.app" ]; then
+    APP="/Applications/Nocturne.app"
 fi
 
-echo "音乐 — 启动检查"
+echo "Nocturne — 启动检查"
 echo "----------------------------------------"
 printf '机器架构：%s\n' "$(uname -m)"
 printf '系统版本：macOS %s\n' "$(sw_vers -productVersion)"
@@ -102,7 +102,7 @@ sleep 3
 if kill -0 "$PID" 2>/dev/null; then
     printf '  ✓ 已启动（进程 %s），正常应该已经看到窗口了。\n' "$PID"
     echo
-    echo "以后直接双击「音乐」即可，不需要再跑这个脚本。"
+    echo "以后直接双击「Nocturne」即可，不需要再跑这个脚本。"
 else
     echo "  ✗ 启动失败，下面是它的输出："
     echo "  ----------------------------------------"
@@ -119,7 +119,7 @@ SCRIPT
 chmod +x "$STAGE/首次打开.command"
 
 cat > "$STAGE/请先看我.txt" <<'TEXT'
-音乐 — 极简音乐播放器
+Nocturne — 极简音乐播放器
 ==============================
 
 灵感来自 Foobar2000（dream7180 的美化版皮肤）。
@@ -140,9 +140,9 @@ cat > "$STAGE/请先看我.txt" <<'TEXT'
   菜单「歌词 → 搜索歌词…」（⇧⌘L）可手动换词，结果自动缓存。
 
 安装
-1. 把「音乐.app」拖到 Applications 文件夹（右边那个快捷方式）。
+1. 把「Nocturne.app」拖到 Applications 文件夹（右边那个快捷方式）。
 2. 双击「首次打开.command」，它会清掉 macOS 给下载文件加的隔离标记。
-3. 双击「音乐」启动。
+3. 双击「Nocturne」启动。
 
 如果第 2 步不想用脚本，也可以在「系统设置 → 隐私与安全性」里
 点「仍要打开」，或者右键点 App 选「打开」。

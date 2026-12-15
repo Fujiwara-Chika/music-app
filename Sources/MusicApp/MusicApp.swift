@@ -13,10 +13,10 @@ struct MusicAppMain: App {
     private var displayedTrack: Track? { player.currentTrack ?? store.selectedTrack }
 
     init() {
-        // `音乐 --self-test [folder]` verifies scanning + playback without a window.
+        // `Nocturne --self-test [folder]` verifies scanning + playback without a window.
         SelfTest.runIfRequested()
         IconPreview.runIfRequested()
-        // `音乐 --notify-test` prints what the system thinks of our banners and
+        // `Nocturne --notify-test` prints what the system thinks of our banners and
         // posts one, so a silent notification can be diagnosed without a window.
         if CommandLine.arguments.contains("--notify-test") {
             NowPlayingNotifier.runDiagnostics()

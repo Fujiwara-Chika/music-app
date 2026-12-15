@@ -63,7 +63,7 @@ enum LaunchSession {
         guard let scratch = UserDefaults(suiteName: suite) else { return .standard }
         scratch.removePersistentDomain(forName: suite)
         PlaybackMemory.store = scratch
-        NSLog("音乐: session writes are sandboxed (\(suite))")
+        NSLog("Nocturne: session writes are sandboxed (\(suite))")
         return scratch
     }
 }

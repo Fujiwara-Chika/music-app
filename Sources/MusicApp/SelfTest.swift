@@ -4,7 +4,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 
-/// Headless smoke test: `音乐 --self-test [folder]`
+/// Headless smoke test: `Nocturne --self-test [folder]`
 ///
 /// Exercises the two halves that cannot be checked by looking at a screenshot —
 /// the metadata scan of real files and real playback through `AVAudioPlayer` —
