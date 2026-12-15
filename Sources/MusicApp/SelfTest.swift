@@ -170,6 +170,7 @@ enum SelfTest {
         let okLyricsRanking = checkLyricsRanking()
         let okLyricsCache = checkLyricsCache()
         let okLyricsSidecar = checkLyricsSidecar()
+        let okLyricsController = checkLyricsController()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -191,8 +192,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController))")
         exit(ok ? 0 : 1)
     }
 
@@ -1837,6 +1838,95 @@ enum SelfTest {
         }
         wait(until: { done }, timeout: 5)
         expect(embedded == nil, "embedded on empty file -> nil")
+        return ok
+    }
+
+    /// Fake `LyricSearching` used to drive `LyricsController` deterministically:
+    /// it returns canned search results and lyric text, and counts calls so the
+    /// source-order and cache-short-circuit behaviour can be asserted.
+    private final class FakeLyricClient: LyricSearching, @unchecked Sendable {
+        private let lock = NSLock()
+        private var _searchCalls = 0
+        private var _fetchCalls = 0
+        var searchCalls: Int { lock.lock(); defer { lock.unlock() }; return _searchCalls }
+        var fetchCalls: Int { lock.lock(); defer { lock.unlock() }; return _fetchCalls }
+        var results: [NetEaseCandidate] = []
+        var lyrics: [Int: String] = [:]
+        var searchDelay: TimeInterval = 0
+
+        func search(query: String, limit: Int) async throws -> [NetEaseCandidate] {
+            lock.lock(); _searchCalls += 1; let delay = searchDelay; let snapshot = results; lock.unlock()
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            return snapshot
+        }
+        func fetchLyric(id: Int) async throws -> String? {
+            lock.lock(); _fetchCalls += 1; lock.unlock()
+            return lyrics[id]
+        }
+    }
+
+    private static func checkLyricsController() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-controller FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-ctrl-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = LyricsCache(directory: dir)
+        let fake = FakeLyricClient()
+        let candidate = NetEaseCandidate(id: 42, title: "Test Song", artist: "Singer", album: "Album", duration: 200)
+        fake.results = [candidate]
+        fake.lyrics = [42: "[00:01.00]hello"]
+        var track = Track(title: "Test Song", artist: "Singer", albumArtist: "Singer", album: "Album", duration: 200)
+        track.lyrics = []
+
+        let controller = LyricsController(cache: cache, client: fake)
+        controller.trackChanged(track)
+        wait(until: { controller.status == .loaded }, timeout: 5)
+        expect(controller.document?.lines.first?.text == "hello", "auto online lyric loaded")
+        expect(fake.searchCalls == 1, "one search")
+        expect(cache.record(for: track, manualOnly: false) != nil, "auto record saved")
+
+        // 第二份控制器命中磁盘缓存，不再联网
+        let second = LyricsController(cache: cache, client: fake)
+        second.trackChanged(track)
+        wait(until: { second.status == .loaded }, timeout: 5)
+        expect(fake.searchCalls == 1, "disk cache avoids network")
+        expect(second.document?.lines.first?.text == "hello", "cache doc")
+
+        // 手动选择覆盖并持久化
+        fake.lyrics[43] = "[00:02.00]manual"
+        let chosen = NetEaseCandidate(id: 43, title: "Test Song", artist: "Singer", album: "Album", duration: 200)
+        Task { await controller.choose(chosen) }
+        wait(until: { controller.document?.lines.first?.text == "manual" }, timeout: 5)
+        expect(cache.record(for: track, manualOnly: true) != nil, "manual record saved")
+        let third = LyricsController(cache: cache, client: fake)
+        third.trackChanged(track)
+        wait(until: { third.status == .loaded }, timeout: 5)
+        expect(third.document?.lines.first?.text == "manual", "manual beats auto cache")
+        let callsBefore = fake.searchCalls
+        expect(callsBefore == 1, "manual load does not search")
+
+        // 快速切歌：慢请求的结果不得覆盖新曲目
+        let slow = FakeLyricClient()
+        slow.searchDelay = 0.4
+        let slowCandidate = NetEaseCandidate(id: 50, title: "Slow", artist: "S", album: "A", duration: 100)
+        let fastCandidate = NetEaseCandidate(id: 51, title: "Fast", artist: "S", album: "A", duration: 100)
+        slow.results = [slowCandidate]
+        slow.lyrics = [50: "[00:01.00]slow", 51: "[00:01.00]fast"]
+        let ctrl = LyricsController(cache: LyricsCache(directory: dir.appendingPathComponent("race")), client: slow)
+        var slowTrack = Track(title: "Slow", artist: "S", albumArtist: "S", album: "A", duration: 100)
+        slowTrack.lyrics = []
+        var fastTrack = Track(title: "Fast", artist: "S", albumArtist: "S", album: "A", duration: 100)
+        fastTrack.lyrics = []
+        ctrl.trackChanged(slowTrack)
+        wait(seconds: 0.05)
+        slow.results = [fastCandidate]
+        ctrl.trackChanged(fastTrack)
+        wait(until: { ctrl.status == .loaded }, timeout: 5)
+        wait(seconds: 0.5)
+        expect(ctrl.document?.lines.first?.text == "fast", "stale slow response ignored, got \(ctrl.document?.lines.first?.text ?? "nil")")
         return ok
     }
 
