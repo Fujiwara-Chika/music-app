@@ -168,6 +168,7 @@ enum SelfTest {
         let okLyricsIndex = checkLyricsLineIndex()
         let okLyricsNetEase = checkLyricsNetEaseDecode()
         let okLyricsRanking = checkLyricsRanking()
+        let okLyricsCache = checkLyricsCache()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -189,8 +190,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache))")
         exit(ok ? 0 : 1)
     }
 
@@ -1732,6 +1733,54 @@ enum SelfTest {
         expect(many.lineIndex(at: 0) == 0, "many first")
         expect(many.lineIndex(at: 1001) == 500, "many mid")
         expect(many.lineIndex(at: 5000) == 999, "many end")
+        return ok
+    }
+
+    private static func checkLyricsCache() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyrics-cache FAIL \(label)") }
+        }
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-lyrics-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = LyricsCache(directory: dir)
+        let track = Track(title: "Song A", artist: "Artist A", albumArtist: "Artist A",
+                          album: "Album", duration: 200, url: URL(fileURLWithPath: "/tmp/music/a.flac"))
+        let key = LyricsCache.key(for: track)
+        expect(key.count == 32, "path key is 32 hex chars")
+        let auto = LyricCacheRecord(key: key, title: "Song A", artist: "Artist A", source: "netEase",
+                                    netEaseID: 42, manual: false, text: "[00:01.00]auto", updatedAt: Date())
+        cache.save(auto)
+        expect(cache.record(for: track, manualOnly: false)?.netEaseID == 42, "auto record round-trip")
+        expect(cache.record(for: track, manualOnly: true) == nil, "manualOnly skips auto")
+        // Same path, different song: the fingerprint mismatch must ignore the record.
+        var renamed = track
+        renamed.title = "Different Song"
+        expect(cache.record(for: renamed, manualOnly: false) == nil, "fingerprint mismatch ignored")
+        let manual = LyricCacheRecord(key: key, title: "Song A", artist: "Artist A", source: "netEase",
+                                      netEaseID: 43, manual: true, text: "[00:02.00]manual", updatedAt: Date())
+        cache.save(manual)
+        expect(cache.record(for: track, manualOnly: true)?.text == "[00:02.00]manual", "manual round-trip")
+        expect(cache.record(for: track, manualOnly: true)?.document()?.lines.first?.text == "manual", "record -> document")
+        // In-memory LRU capacity 3.
+        let mem = LyricsCache(directory: dir.appendingPathComponent("mem"), memoryLimit: 3)
+        for index in 0..<4 {
+            let t = Track(title: "T\(index)", artist: "A", albumArtist: "A", album: "B",
+                          url: URL(fileURLWithPath: "/tmp/music/t\(index).flac"))
+            mem.keep(LyricDocument(lines: [.init(time: 0, text: "doc\(index)")], hasTimeline: true, source: .demo), for: t)
+        }
+        let t0 = Track(title: "T0", artist: "A", albumArtist: "A", album: "B", url: URL(fileURLWithPath: "/tmp/music/t0.flac"))
+        let t3 = Track(title: "T3", artist: "A", albumArtist: "A", album: "B", url: URL(fileURLWithPath: "/tmp/music/t3.flac"))
+        expect(mem.memoryDocument(for: t0) == nil, "lru evicted oldest")
+        expect(mem.memoryDocument(for: t3)?.lines.first?.text == "doc3", "lru keeps newest")
+        // Negative marker and failure TTL.
+        cache.markNotFound(for: track)
+        expect(cache.isNotFound(track), "notFound marker")
+        let now = Date()
+        cache.markFailed(for: track, at: now)
+        expect(cache.recentFailure(for: track, now: now.addingTimeInterval(299)), "failure within TTL")
+        expect(!cache.recentFailure(for: track, now: now.addingTimeInterval(301)), "failure expired")
         return ok
     }
 
