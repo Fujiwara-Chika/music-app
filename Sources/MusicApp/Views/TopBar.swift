@@ -278,6 +278,7 @@ struct AppearancePanel: View {
                 range: AppearanceSettings.lyricsFontRange,
                 readout: String(format: "%.1f pt", appearance.lyricsFontSize)
             )
+            toggleRow("显示频谱", isOn: $appearance.showsSpectrum)
             toggleRow("背景显示专辑封面", isOn: $appearance.usesArtworkBackdrop)
 
             Divider().padding(.vertical, 6)

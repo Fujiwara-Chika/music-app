@@ -104,6 +104,21 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// False while another app is active. Background playback keeps going, but
     /// UI publishing, spectrum analysis and the meter's display link all stop.
     private(set) var appIsActive = true
+    /// Mirrors the "显示频谱" appearance switch. When off, the 60 Hz analysis
+    /// timer stops as well as the strip disappearing from the panel.
+    private(set) var showsSpectrum = true
+
+    func setSpectrumEnabled(_ enabled: Bool) {
+        guard enabled != showsSpectrum else { return }
+        showsSpectrum = enabled
+        if !enabled {
+            spectrum = Array(repeating: 0, count: SpectrumAnalyzer.bandCount)
+        }
+        updateSpectrumTimer()
+    }
+
+    /// Internal probe for the self test: whether the 60 Hz analysis timer is live.
+    var isSpectrumTimerRunning: Bool { spectrumTimer != nil }
 
     func setUIVisible(_ visible: Bool) {
         guard visible != uiIsVisible else { return }
@@ -125,7 +140,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var shouldAnimateUI: Bool { uiIsVisible && appIsActive }
     private var canRunSpectrum: Bool {
-        isPlaying && shouldAnimateUI && currentTrack?.url != nil
+        isPlaying && shouldAnimateUI && showsSpectrum && currentTrack?.url != nil
     }
 
     private func updateSpectrumTimer() {
@@ -490,7 +505,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Asks the analyser for the bands at the current playhead. One request is
     /// in flight at a time so a slow disk read cannot pile up.
     private func spectrumTick() {
-        guard isPlaying, shouldAnimateUI, let track = currentTrack, track.url != nil else { return }
+        guard isPlaying, shouldAnimateUI, showsSpectrum, let track = currentTrack, track.url != nil else { return }
         requestSpectrum()
     }
 

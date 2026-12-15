@@ -175,6 +175,7 @@ enum SelfTest {
         let okPlayingSelection = checkPlayingSelection()
         let okSpectrumPhysics = checkSpectrumPhysics()
         let okBackgroundPause = checkBackgroundPause()
+        let okSpectrumToggle = checkSpectrumToggle()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -196,8 +197,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause && okSpectrumToggle
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause), spectrumtoggle=\(okSpectrumToggle))")
         exit(ok ? 0 : 1)
     }
 
@@ -2191,6 +2192,58 @@ enum SelfTest {
         let clamped = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
         expect(clamped.fullCells[0] == 20 && clamped.partial[0] == 0, "layout clamps levels")
         expect(clamped.peakPositions[0] == nil, "layout clamps peaks")
+        return ok
+    }
+
+    private static func checkSpectrumToggle() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: spectrum-toggle FAIL \(label)") }
+        }
+        let suiteName = "local.aria.music.selftest.spectrum.override.\(UUID().uuidString)"
+        guard let suite = UserDefaults(suiteName: suiteName) else {
+            print("selftest: spectrum-toggle FAIL no suite")
+            return false
+        }
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let settings = AppearanceSettings(defaults: suite)
+        expect(settings.showsSpectrum, "spectrum enabled by default")
+        settings.showsSpectrum = false
+        expect(!AppearanceSettings(defaults: suite).showsSpectrum, "off persisted")
+        settings.showsSpectrum = true
+
+        let overrideName = "local.aria.music.selftest.spectrum.override.arg.\(UUID().uuidString)"
+        guard let overrideSuite = UserDefaults(suiteName: overrideName) else {
+            print("selftest: spectrum-toggle FAIL no override suite")
+            return false
+        }
+        defer { overrideSuite.removePersistentDomain(forName: overrideName) }
+        let overridden = AppearanceSettings(defaults: overrideSuite)
+        overridden.applyLaunchOverrides(arguments: ["Music", "--hide-spectrum"])
+        expect(!overridden.showsSpectrum, "--hide-spectrum launch override")
+        expect(AppearanceSettings(defaults: overrideSuite).showsSpectrum, "launch override not persisted")
+
+        let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("spectrum-toggle-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard let url = makeTestAudio(in: folder, name: "toggle.wav", seconds: 2) else {
+            expect(false, "test audio fixture")
+            return ok
+        }
+        var track = Track(title: "Toggle", artist: "A", albumArtist: "A", album: "Alb",
+                          duration: 2)
+        track.url = url
+        let player = PlayerEngine(defaults: playerDefaults)
+        player.play(track, in: [track])
+        wait(until: { player.isSpectrumTimerRunning }, timeout: 2)
+        expect(player.isSpectrumTimerRunning, "spectrum timer runs while enabled")
+        player.setSpectrumEnabled(false)
+        expect(!player.showsSpectrum && !player.isSpectrumTimerRunning, "disabling stops spectrum timer")
+        expect(player.isPlaying, "audio keeps playing with spectrum hidden")
+        player.setSpectrumEnabled(true)
+        expect(player.showsSpectrum && player.isSpectrumTimerRunning, "re-enabling resumes spectrum timer")
+        player.stop()
         return ok
     }
 

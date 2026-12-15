@@ -236,7 +236,13 @@ struct RootView: View {
                 backdropArtwork = await store.thumbnailAsync(for: albumKey, maxPixel: 420)
             }
         }
-        .onAppear(perform: applyLaunchOverrides)
+        .onAppear {
+            applyLaunchOverrides()
+            player.setSpectrumEnabled(appearance.showsSpectrum)
+        }
+        .onChange(of: appearance.showsSpectrum) { _, enabled in
+            player.setSpectrumEnabled(enabled)
+        }
         .onAppear { lyrics.trackChanged(displayedTrack) }
         .task {
             guard !RenderMode.isOffscreen, mediaCenter == nil else { return }
