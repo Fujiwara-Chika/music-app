@@ -95,18 +95,35 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// the meter, so nothing redraws for a window no one can see. Audio playback
     /// itself is unaffected.
     private(set) var uiIsVisible = true
+    /// False while another app is active. Background playback keeps going, but
+    /// UI publishing, spectrum analysis and the meter's display link all stop.
+    private(set) var appIsActive = true
 
     func setUIVisible(_ visible: Bool) {
         guard visible != uiIsVisible else { return }
         uiIsVisible = visible
         bands.isVisible = visible
+        updateSpectrumTimer()
         if visible {
-            if isPlaying { startSpectrumTimer() }
             // Catch the UI up immediately so the bar is not stale on the way back in.
             tick()
-        } else {
-            stopSpectrumTimer()
         }
+    }
+
+    func setAppActive(_ active: Bool) {
+        guard active != appIsActive else { return }
+        appIsActive = active
+        bands.isAppActive = active
+        updateSpectrumTimer()
+    }
+
+    private var shouldAnimateUI: Bool { uiIsVisible && appIsActive }
+    private var canRunSpectrum: Bool {
+        isPlaying && shouldAnimateUI && currentTrack?.url != nil
+    }
+
+    private func updateSpectrumTimer() {
+        if canRunSpectrum { startSpectrumTimer() } else { stopSpectrumTimer() }
     }
 
     // MARK: Private
@@ -243,7 +260,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Writes the current track and playhead so the next launch can pick up where
     /// this one stopped. Called on a slow cadence from the tick, and instantly on
     /// pause / stop / seek / quit.
-    func persistPlayback(force: Bool = false) {
+    func persistPlayback(force: Bool = false, position overridePosition: TimeInterval? = nil) {
         guard let track = currentTrack else { return }
         let now = Date()
         if !force, now.timeIntervalSince(lastPersistAt) < 3 { return }
@@ -254,7 +271,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             albumArtist: track.albumArtist,
             title: track.title,
             trackNumber: track.trackNumber,
-            position: progress,
+            position: overridePosition ?? progress,
             volume: volume,
             playMode: playMode.rawValue,
             savedAt: now
@@ -370,7 +387,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        if uiIsVisible { startSpectrumTimer() }
+        updateSpectrumTimer()
     }
 
     private func stopTimer() {
@@ -379,11 +396,11 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stopSpectrumTimer()
     }
 
-    /// The 30 Hz analysis timer only runs while a real track is playing and the
-    /// window is visible; occlusion stops it so nothing ticks for an unseen window.
+    /// The 60 Hz analysis timer only runs while a real track is playing, the
+    /// window is visible and the app is active; backgrounding stops it.
     private func startSpectrumTimer() {
         guard spectrumTimer == nil else { return }
-        let s = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let s = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.spectrumTick() }
         }
         RunLoop.main.add(s, forMode: .common)
@@ -397,13 +414,14 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func tick() {
         guard isPlaying else { return }
-        persistPlayback()
+        // Pass the live playhead so persistence stays accurate in the background
+        // without publishing `progress` to SwiftUI observers.
+        persistPlayback(position: player?.currentTime)
 
         if let player {
-            // Occluded/minimised: the audio player advances itself, so there is
-            // nothing to drive here — skip publishing and the meter for a window
-            // that cannot be seen.
-            guard uiIsVisible else { return }
+            // Occluded/inactive: the audio player advances itself, so there is
+            // nothing to drive here — skip publishing and the meter.
+            guard shouldAnimateUI else { return }
             progress = player.currentTime
             // Only publish a new duration when it really changed: assigning the
             // same value every tick invalidates every observer of the engine
@@ -432,7 +450,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             // playing when occluded, and the demo must behave the same. Only the
             // publishes/meter are skipped for an unseen window.
             simulatedClock += 1.0 / 15.0
-            if uiIsVisible {
+            if shouldAnimateUI {
                 progress = simulatedClock
                 // The demo library has no files behind it, so there is no PCM to
                 // analyse — the meter sits at rest instead of faking a curve.
@@ -466,7 +484,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Asks the analyser for the bands at the current playhead. One request is
     /// in flight at a time so a slow disk read cannot pile up.
     private func spectrumTick() {
-        guard isPlaying, uiIsVisible, let track = currentTrack, track.url != nil else { return }
+        guard isPlaying, shouldAnimateUI, let track = currentTrack, track.url != nil else { return }
         requestSpectrum()
     }
 

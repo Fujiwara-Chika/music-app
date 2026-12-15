@@ -119,35 +119,44 @@ enum SpectrumCGRenderer {
         let height = size.height
         let width = size.width
         guard height > 4, width > 4 else { return }
+        // Crisp LED cells: antialiasing turns the rect blitter into an expensive
+        // edge-coverage renderer for every small cell.
+        context.setShouldAntialias(false)
+        context.setAllowsAntialiasing(false)
+
         let columns = SpectrumStyle.columns
         let pitch = width / CGFloat(columns)
         let cells = max(1, Int(height / SpectrumStyle.cellPitch))
         let layout = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: cells)
 
+        var xs = [CGFloat](repeating: 0, count: columns)
+        for column in 0..<columns {
+            xs[column] = CGFloat(column) * pitch + (pitch - SpectrumStyle.barWidth) / 2
+        }
         var colors: [(r: CGFloat, g: CGFloat, b: CGFloat)] = []
         colors.reserveCapacity(cells)
         for cell in 0..<cells {
             colors.append(SpectrumStyle.colorComponents(at: (CGFloat(cell) + 0.5) / CGFloat(cells)))
         }
 
+        var rowRects: [CGRect] = []
+        rowRects.reserveCapacity(columns)
         for row in 0..<cells {
-            let path = CGMutablePath()
+            rowRects.removeAll(keepingCapacity: true)
             let y = height - CGFloat(row + 1) * SpectrumStyle.cellPitch
             for column in 0..<columns where row < layout.fullCells[column] {
-                let x = CGFloat(column) * pitch + (pitch - SpectrumStyle.barWidth) / 2
-                path.addRect(CGRect(x: x, y: y, width: SpectrumStyle.barWidth,
-                                    height: SpectrumStyle.cellHeight))
+                rowRects.append(CGRect(x: xs[column], y: y, width: SpectrumStyle.barWidth,
+                                       height: SpectrumStyle.cellHeight))
             }
-            if !path.isEmpty {
+            if !rowRects.isEmpty {
                 let c = colors[row]
                 context.setFillColor(red: c.r, green: c.g, blue: c.b, alpha: 1)
-                context.addPath(path)
-                context.fillPath()
+                context.fill(rowRects)
             }
         }
 
         for column in 0..<columns {
-            let x = CGFloat(column) * pitch + (pitch - SpectrumStyle.barWidth) / 2
+            let x = xs[column]
             let full = layout.fullCells[column]
             let frac = layout.partial[column]
             if frac > 0.001, full < cells {

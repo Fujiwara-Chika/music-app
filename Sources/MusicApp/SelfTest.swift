@@ -174,6 +174,7 @@ enum SelfTest {
         let okLyricsFont = checkAppearanceLyricsFont()
         let okPlayingSelection = checkPlayingSelection()
         let okSpectrumPhysics = checkSpectrumPhysics()
+        let okBackgroundPause = checkBackgroundPause()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -195,8 +196,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause))")
         exit(ok ? 0 : 1)
     }
 
@@ -2190,6 +2191,36 @@ enum SelfTest {
         let clamped = SpectrumGeometry.layout(levels: levels, peaks: peaks, cells: 20)
         expect(clamped.fullCells[0] == 20 && clamped.partial[0] == 0, "layout clamps levels")
         expect(clamped.peakPositions[0] == nil, "layout clamps peaks")
+        return ok
+    }
+
+    private static func checkBackgroundPause() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: background-pause FAIL \(label)") }
+        }
+        let player = PlayerEngine(defaults: playerDefaults)
+        let a = Track(title: "BG1", artist: "A", albumArtist: "A", album: "Alb",
+                      trackNumber: 1, duration: 30)
+        let b = Track(title: "BG2", artist: "A", albumArtist: "A", album: "Alb",
+                      trackNumber: 2, duration: 30)
+        player.play(a, in: [a, b])
+        wait(until: { player.clock.progress > 0.05 }, timeout: 2)
+        expect(player.clock.progress > 0, "progress advances while active")
+
+        player.setAppActive(false)
+        expect(!player.bands.isAppActive, "bands flagged inactive")
+        expect(player.isPlaying, "playback keeps running in background")
+        let frozen = player.clock.progress
+        wait(seconds: 0.3)
+        expect(abs(player.clock.progress - frozen) < 0.001,
+               "progress frozen while app inactive (got \(player.clock.progress) vs \(frozen))")
+
+        player.setAppActive(true)
+        expect(player.bands.isAppActive, "bands flagged active")
+        wait(until: { player.clock.progress > frozen + 0.05 }, timeout: 2)
+        expect(player.clock.progress > frozen, "progress resumes after reactivation")
+        player.stop()
         return ok
     }
 

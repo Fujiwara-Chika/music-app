@@ -14,7 +14,7 @@ macOS 极简音乐播放器，UI 参考 foobar2000 + foobox 皮肤。纯 SwiftUI
 - **播放列表**：新建/删除、右键添加曲目、表格过滤到列表；支持星级评分与勾选。
 - **歌词**：显示在右侧面板频谱上方；来源按 手动记录 → 示例曲目 → 同名 `.lrc` → 内嵌标签 → 网易云在线搜索并缓存；带时间轴时逐行高亮滚动、点击行跳转；菜单「歌词 → 搜索歌词…」（`⇧⌘L`）手动换词；歌词字号 8 到 20pt、上下留白与边缘渐隐。
 - **外观**：配色跟随当前曲目封面；背景模糊/透明度、背景封面开关、歌词字号滑块都在顶栏「⋯」；窗口半透明材质。
-- **频谱**：真实 FFT（vDSP，约 30 Hz，56 个对数频带），60 fps `TimelineView` 显示循环与时间型 attack/release/峰值弹道，保留分段 LED 风格。
+- **频谱**：真实 FFT（vDSP，约 60 Hz，56 个对数频带）；`CADisplayLink` 按显示器最大刷新率（最高 144Hz）驱动 `NSView`，CoreGraphics 批量绘制分段 LED 柱并做亚格平滑、连续峰值帽；时间型 attack/release/峰值弹道；失焦、遮挡或暂停时停止刷新与分析，后台只保留播放与续播持久化。
 - **系统集成**：F7/F8/F9 媒体键与 Control Center；切歌系统通知（可在「⋯」关闭）。
 
 ## 界面
@@ -49,7 +49,7 @@ open build/Nocturne.app
 ## 开发与验证
 
 ```bash
-./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]   # 44 项无窗口自检
+./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]   # 45 项无窗口自检
 ./build/Nocturne.app/Contents/MacOS/Music --resource-check
 ./build/Nocturne.app/Contents/MacOS/Music --render-ui /tmp/ui.png
 ./build/Nocturne.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2
