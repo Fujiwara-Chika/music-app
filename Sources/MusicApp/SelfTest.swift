@@ -1853,6 +1853,7 @@ enum SelfTest {
         var results: [NetEaseCandidate] = []
         var lyrics: [Int: String] = [:]
         var searchDelay: TimeInterval = 0
+        var fetchDelay: TimeInterval = 0
 
         func search(query: String, limit: Int) async throws -> [NetEaseCandidate] {
             lock.lock(); _searchCalls += 1; let delay = searchDelay; let snapshot = results; lock.unlock()
@@ -1860,8 +1861,9 @@ enum SelfTest {
             return snapshot
         }
         func fetchLyric(id: Int) async throws -> String? {
-            lock.lock(); _fetchCalls += 1; lock.unlock()
-            return lyrics[id]
+            lock.lock(); _fetchCalls += 1; let delay = fetchDelay; let snapshot = lyrics[id]; lock.unlock()
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            return snapshot
         }
     }
 
@@ -1927,6 +1929,30 @@ enum SelfTest {
         wait(until: { ctrl.status == .loaded }, timeout: 5)
         wait(seconds: 0.5)
         expect(ctrl.document?.lines.first?.text == "fast", "stale slow response ignored, got \(ctrl.document?.lines.first?.text ?? "nil")")
+
+        // 手动选择时切歌：`choose` 的慢结果不得覆盖新曲目，也不得保存旧曲目的手动记录
+        let chooseFake = FakeLyricClient()
+        chooseFake.fetchDelay = 0.4
+        let chooseCache = LyricsCache(directory: dir.appendingPathComponent("choose-race"))
+        let staleCandidate = NetEaseCandidate(id: 60, title: "Alpha", artist: "A", album: "A", duration: 100)
+        chooseFake.lyrics = [60: "[00:01.00]stale"]
+        let chooseCtrl = LyricsController(cache: chooseCache, client: chooseFake)
+        var alphaTrack = Track(title: "Alpha", artist: "A", albumArtist: "A", album: "A", duration: 100)
+        alphaTrack.lyrics = []
+        var betaTrack = Track(title: "Beta", artist: "B", albumArtist: "B", album: "B", duration: 100)
+        betaTrack.lyrics = []
+        chooseCtrl.trackChanged(alphaTrack)
+        let fetchesBeforeChoose = chooseFake.fetchCalls
+        Task { await chooseCtrl.choose(staleCandidate) }
+        // 等 `choose` 捕获到 Alpha 并开始慢取词（fetchCalls 递增），再切到 Beta。
+        wait(until: { chooseFake.fetchCalls == fetchesBeforeChoose + 1 }, timeout: 5)
+        chooseCtrl.trackChanged(betaTrack)
+        wait(until: { chooseCtrl.status == .empty }, timeout: 5)
+        wait(seconds: 0.5)
+        expect(chooseCtrl.activeTrack?.id == betaTrack.id, "active track is Beta after switch")
+        expect(chooseCtrl.document?.lines.first?.text != "stale", "stale manual lyric must not leak onto Beta")
+        expect(chooseCtrl.document == nil, "Beta resolves to no lyric (empty)")
+        expect(chooseCache.record(for: alphaTrack, manualOnly: true) == nil, "no manual record saved for Alpha")
         return ok
     }
 

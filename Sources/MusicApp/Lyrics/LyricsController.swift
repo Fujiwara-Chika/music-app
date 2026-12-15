@@ -142,13 +142,16 @@ final class LyricsController: ObservableObject {
     /// Runs a manual search against the active track and stores ranked results.
     func search(query: String) async {
         guard let track = activeTrack else { return }
+        let gen = generation
         isSearching = true
         searchError = nil
         defer { isSearching = false }
         do {
             let results = try await client.search(query: query, limit: 10)
+            guard gen == generation, activeTrack?.id == track.id else { return }
             candidates = NetEaseRanking.rank(results, title: track.title, artist: track.artist, duration: track.duration)
         } catch {
+            guard gen == generation, activeTrack?.id == track.id else { return }
             candidates = []
             searchError = "搜索失败，请检查网络后重试"
         }
@@ -158,12 +161,18 @@ final class LyricsController: ObservableObject {
     /// record so it is preferred over automatic sources on the next visit.
     func choose(_ candidate: NetEaseCandidate) async {
         guard let track = activeTrack else { return }
+        let gen = generation
         isSearching = true
         searchError = nil
         defer { isSearching = false }
         do {
-            guard let text = try await client.fetchLyric(id: candidate.id),
-                  let doc = LRC.parse(text, source: .netEase(id: candidate.id, title: candidate.title, artist: candidate.artist)) else {
+            guard let text = try await client.fetchLyric(id: candidate.id) else {
+                guard gen == generation, activeTrack?.id == track.id else { return }
+                searchError = "这首歌没有可用歌词"
+                return
+            }
+            guard gen == generation, activeTrack?.id == track.id else { return }
+            guard let doc = LRC.parse(text, source: .netEase(id: candidate.id, title: candidate.title, artist: candidate.artist)) else {
                 searchError = "这首歌没有可用歌词"
                 return
             }
@@ -181,6 +190,7 @@ final class LyricsController: ObservableObject {
                 updatedAt: Date()))
             isSearchSheetPresented = false
         } catch {
+            guard gen == generation, activeTrack?.id == track.id else { return }
             searchError = "获取歌词失败，请稍后重试"
         }
     }
