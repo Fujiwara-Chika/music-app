@@ -38,6 +38,7 @@ struct LyricsView: View {
     private var content: some View {
         if let doc = lyrics.document, doc.hasTimeline, !doc.lines.isEmpty {
             SyncedLyricsBody(document: doc, fontSize: lyricsFontSize) { player.seek(to: $0) }
+                .mask(LyricsFadeMask())
         } else if let doc = lyrics.document, !doc.lines.isEmpty {
             ScrollView(.vertical, showsIndicators: false) {
                 Text(doc.lines.map(\.text).joined(separator: "\n"))
@@ -48,6 +49,7 @@ struct LyricsView: View {
                     .frame(maxWidth: .infinity)
             }
             .padding(.horizontal, 8)
+            .mask(LyricsFadeMask())
         } else {
             switch lyrics.status {
             case .loading:
@@ -65,6 +67,28 @@ struct LyricsView: View {
             .font(Typo.face(lyricsFontSize))
             .foregroundStyle(Theme.textDim)
             .frame(maxWidth: .infinity)
+    }
+}
+
+/// Soft top/bottom edge fade for the lyrics lines, so lines scrolling toward the
+/// edges dissolve instead of hard-clipping against the metadata and spectrum.
+private struct LyricsFadeMask: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let height = max(geometry.size.height, 1)
+            let fade = min(34, max(18, height * 0.16))
+            let edge = min(0.45, fade / height)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black, location: edge),
+                    .init(color: .black, location: 1 - edge),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
     }
 }
 
