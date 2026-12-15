@@ -1,12 +1,12 @@
 import Foundation
-import SwiftUI
+import CoreGraphics
 
 /// Per-frame display ballistics for the LED meter. Analysis produces raw
-/// targets at ~30 Hz; the view calls `advance` every display refresh (~60 fps)
-/// with the elapsed time so attack/release and peak-hold motion are time-based
-/// and independent of the analysis cadence.
+/// targets at 60 Hz; the renderer calls `advance` every display frame (capped
+/// at 60 fps) with the elapsed time so attack/release and peak-hold motion are
+/// time-based and independent of the analysis cadence.
 @MainActor
-final class SpectrumMeterModel: ObservableObject {
+final class SpectrumMeterModel {
     static let attackTau: TimeInterval = 0.018
     static let releaseTau: TimeInterval = 0.24
     static let peakHold: TimeInterval = 0.7
@@ -34,9 +34,6 @@ final class SpectrumMeterModel: ObservableObject {
         hold = Array(repeating: 0, count: columns)
         fallSpeed = Array(repeating: 0, count: columns)
         lastTime = nil
-        // Redraw even when the TimelineView is paused (e.g. after Stop) so the
-        // meter visibly flattens instead of keeping its last lit frame.
-        objectWillChange.send()
     }
 
     func advance(now: Date, targets: [CGFloat]) {

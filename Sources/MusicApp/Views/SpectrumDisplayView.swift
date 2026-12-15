@@ -1,6 +1,7 @@
 import SwiftUI
 import MetalKit
 import QuartzCore
+import Foundation
 
 /// Live spectrum renderer. A fullscreen Metal fragment shader draws the whole
 /// 56-column LED grid from a tiny value buffer, so the CPU only advances the
@@ -42,10 +43,21 @@ struct SpectrumDisplayView: NSViewRepresentable {
     final class Coordinator: NSObject, MTKViewDelegate {
         private let bands: SpectrumBands
         private let meter = SpectrumMeterModel()
+        private enum SetupError: LocalizedError {
+            case missingShaderFunction
+
+            var errorDescription: String? {
+                switch self {
+                case .missingShaderFunction: return "shader function missing"
+                }
+            }
+        }
+
         private let device: MTLDevice?
         private let commandQueue: MTLCommandQueue?
         private let pipeline: MTLRenderPipelineState?
         private let barsBuffer: MTLBuffer?
+        private let isAvailable: Bool
         private var bars = [Float](repeating: 0, count: SpectrumStyle.columns * 2)
         private var playing = false
         private var animating = false
@@ -55,27 +67,58 @@ struct SpectrumDisplayView: NSViewRepresentable {
         init(bands: SpectrumBands) {
             self.bands = bands
             let device = MTLCreateSystemDefaultDevice()
-            self.device = device
-            self.commandQueue = device?.makeCommandQueue()
-            if let device,
-               let library = try? device.makeLibrary(source: Self.shaderSource, options: nil),
-               let vertex = library.makeFunction(name: "spectrumVertex"),
-               let fragment = library.makeFunction(name: "spectrumFragment") {
-                let descriptor = MTLRenderPipelineDescriptor()
-                descriptor.vertexFunction = vertex
-                descriptor.fragmentFunction = fragment
-                descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-                self.pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+            let queue = device?.makeCommandQueue()
+            var pipeline: MTLRenderPipelineState?
+            var failureReason: String?
+
+            if let device {
+                do {
+                    let library = try device.makeLibrary(source: Self.shaderSource, options: nil)
+                    guard let vertex = library.makeFunction(name: "spectrumVertex"),
+                          let fragment = library.makeFunction(name: "spectrumFragment") else {
+                        throw SetupError.missingShaderFunction
+                    }
+                    let descriptor = MTLRenderPipelineDescriptor()
+                    descriptor.vertexFunction = vertex
+                    descriptor.fragmentFunction = fragment
+                    descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+                    pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+                } catch {
+                    failureReason = "shader pipeline failed: \(error.localizedDescription)"
+                }
             } else {
-                self.pipeline = nil
+                failureReason = "no default Metal device"
             }
-            self.barsBuffer = device?.makeBuffer(
+
+            let buffer = device?.makeBuffer(
                 length: bars.count * MemoryLayout<Float>.stride,
                 options: .storageModeShared)
+            if failureReason == nil, queue == nil {
+                failureReason = "command queue unavailable"
+            }
+            if failureReason == nil, pipeline == nil {
+                failureReason = "shader pipeline unavailable"
+            }
+            if failureReason == nil, buffer == nil {
+                failureReason = "bars buffer unavailable"
+            }
+
+            self.device = device
+            self.commandQueue = queue
+            self.pipeline = pipeline
+            self.barsBuffer = buffer
+            self.isAvailable = failureReason == nil
             super.init()
+
+            if let failureReason {
+                NSLog("Nocturne: spectrum Metal unavailable — %@", failureReason)
+                let target = bands
+                Task { @MainActor in target.renderingUnavailable = true }
+            }
         }
 
         func update(view: SpectrumMTKView, playing: Bool, animating: Bool) {
+            guard isAvailable else { return }
             if !playing && self.playing {
                 meter.reset()
             }
@@ -133,7 +176,16 @@ struct SpectrumDisplayView: NSViewRepresentable {
             commandBuffer.commit()
         }
 
-        private static let shaderSource = #"""
+        private static let shaderSource: String = {
+            let stops = SpectrumStyle.ramp
+            func f(_ value: CGFloat) -> String { String(format: "%.4f", Double(value)) }
+            func c(_ color: (CGFloat, CGFloat, CGFloat)) -> String {
+                "float3(\(f(color.0)), \(f(color.1)), \(f(color.2)))"
+            }
+            let s1 = stops[1].stop, s2 = stops[2].stop, s3 = stops[3].stop
+            let c0 = c(stops[0].color), c1 = c(stops[1].color)
+            let c2 = c(stops[2].color), c3 = c(stops[3].color)
+            return #"""
         #include <metal_stdlib>
         using namespace metal;
 
@@ -155,14 +207,14 @@ struct SpectrumDisplayView: NSViewRepresentable {
 
         float3 rampColor(float f) {
             f = clamp(f, 0.0, 1.0);
-            if (f <= 0.40) {
-                return mix(float3(0.18, 0.55, 0.53), float3(0.34, 0.64, 0.37), f / 0.40);
-            } else if (f <= 0.62) {
-                return mix(float3(0.34, 0.64, 0.37), float3(0.60, 0.72, 0.26), (f - 0.40) / 0.22);
-            } else if (f <= 0.82) {
-                return mix(float3(0.60, 0.72, 0.26), float3(0.86, 0.69, 0.20), (f - 0.62) / 0.20);
+            if (f <= \#(f(s1))) {
+                return mix(\#(c0), \#(c1), f / \#(f(s1)));
+            } else if (f <= \#(f(s2))) {
+                return mix(\#(c1), \#(c2), (f - \#(f(s1))) / \#(f(s2 - s1)));
+            } else if (f <= \#(f(s3))) {
+                return mix(\#(c2), \#(c3), (f - \#(f(s2))) / \#(f(s3 - s2)));
             }
-            return float3(0.86, 0.69, 0.20);
+            return \#(c3);
         }
 
         fragment float4 spectrumFragment(VertexOut in [[stage_in]],
@@ -179,9 +231,9 @@ struct SpectrumDisplayView: NSViewRepresentable {
                 return float4(0.0);
             }
 
-            const float cellPitch = 1.6;
-            const float cellHeight = 1.25;
-            const float barWidth = 2.6;
+            const float cellPitch = \#(f(SpectrumStyle.cellPitch));
+            const float cellHeight = \#(f(SpectrumStyle.cellHeight));
+            const float barWidth = \#(f(SpectrumStyle.barWidth));
             float pitch = width / columns;
             int column = int(floor(point.x / pitch));
             if (column < 0 || column >= int(columns)) {
@@ -245,6 +297,7 @@ struct SpectrumDisplayView: NSViewRepresentable {
             return float4(outRGB, outA);
         }
         """#
+        }()
     }
 }
 

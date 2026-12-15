@@ -12,7 +12,7 @@ final class SpectrumAnalyzer {
     static let bandCount = 56
     static let fftSize = 2048
 
-    private let queue = DispatchQueue(label: "local.aria.music.spectrum", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "local.aria.music.spectrum", qos: .utility)
 
     private var file: AVAudioFile?
     private var format: AVAudioFormat?
@@ -23,11 +23,12 @@ final class SpectrumAnalyzer {
     private var magnitudes: [Float] = []
     // Scratch for the FFT: allocated once in `makeSetup`. A 20 Hz meter used to
     // allocate a PCM buffer plus four arrays per tick; nothing here grows.
-    /// A larger decoded window, reused across requests. The meter asks ~30×/s and
-    /// the playhead advances ~33 ms per request, so re-seeking and re-decoding
-    /// the file for every request was the whole cost of the analyser. Decoding
-    /// half a second at a time lets one read serve ~15 requests; a seek
-    /// (scratch, next track) simply refills the window from the new position.
+    /// A larger decoded window, reused across requests. The meter asks at 60×/s
+    /// and the playhead advances ~16.7 ms per request, so re-seeking and
+    /// re-decoding the file for every request was the whole cost of the
+    /// analyser. Decoding half a second at a time lets one read serve ~30
+    /// requests; a seek (scratch, next track) simply refills the window from the
+    /// new position.
     private var blockBuffer: AVAudioPCMBuffer?
     private var blockStartFrame: AVAudioFramePosition = -1
     private var blockLength: AVAudioFrameCount = 0

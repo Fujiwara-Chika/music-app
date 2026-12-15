@@ -17,9 +17,10 @@ final class ProgressClock: ObservableObject {
 }
 
 /// Latest raw spectrum targets written by the player on the main thread and
-/// pulled every display frame by the CADisplayLink-driven `SpectrumDisplayNSView`.
-/// `values` is deliberately not `@Published`: the display link already redraws
-/// the view, and publishing at 30 Hz would invalidate SwiftUI observers for nothing.
+/// pulled every display frame by the Metal-backed `SpectrumDisplayView`.
+/// `values` is deliberately not `@Published`: the renderer already redraws on
+/// its own frame loop, and publishing at 60 Hz would invalidate SwiftUI observers
+/// for nothing.
 @MainActor
 final class SpectrumBands: ObservableObject {
     var values: [CGFloat] = Array(repeating: 0, count: SpectrumAnalyzer.bandCount)
@@ -27,6 +28,11 @@ final class SpectrumBands: ObservableObject {
     @Published var isVisible: Bool = true
     /// Paused when the app is in the background (another app is active).
     @Published var isAppActive: Bool = true
+    /// Whether the current track has a file the analyser can read. Demo tracks
+    /// stay false so the renderer idles instead of drawing empty frames forever.
+    @Published var isAnalyzable: Bool = false
+    /// Set when Metal setup fails; `SpectrumView` then falls back to Canvas.
+    @Published var renderingUnavailable: Bool = false
 }
 
 /// Which track is playing, and whether it is playing. Changes on play/pause/track

@@ -1,8 +1,9 @@
 import SwiftUI
 import CoreGraphics
 
-/// Shared geometry and colour ramp for the LED spectrum, used by the live
-/// CoreGraphics view and the offscreen SwiftUI Canvas.
+/// Shared geometry and colour ramp for the LED spectrum, used by the Metal
+/// renderer (its shader source interpolates these values), the offscreen
+/// SwiftUI Canvas, and the Metal-unavailable Canvas fallback.
 enum SpectrumStyle {
     static let columns = 56
     static let barWidth: CGFloat = 2.6
