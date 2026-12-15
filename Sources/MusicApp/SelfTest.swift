@@ -171,6 +171,7 @@ enum SelfTest {
         let okLyricsCache = checkLyricsCache()
         let okLyricsSidecar = checkLyricsSidecar()
         let okLyricsController = checkLyricsController()
+        let okLyricsFont = checkAppearanceLyricsFont()
         let nowSnapshot = userDefaults.data(forKey: PlaybackMemory.storageKey)
         // Compare numbers as numbers: `object(forKey:)` hands back an `NSNumber`
         // whose bridging to `Double` depends on how the plist encoded it (a
@@ -192,8 +193,8 @@ enum SelfTest {
             && okIncremental && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
-            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController))")
+            && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont))")
         exit(ok ? 0 : 1)
     }
 
@@ -1976,6 +1977,41 @@ enum SelfTest {
                 return
             }
         }
+    }
+
+    private static func checkAppearanceLyricsFont() -> Bool {
+        var ok = true
+        func expect(_ cond: Bool, _ label: String) {
+            if !cond { ok = false; print("selftest: lyricsfont FAIL \(label)") }
+        }
+        let suiteName = "local.aria.music.selftest.font.\(UUID().uuidString)"
+        guard let suite = UserDefaults(suiteName: suiteName) else {
+            print("selftest: lyricsfont FAIL no suite")
+            return false
+        }
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let settings = AppearanceSettings(defaults: suite)
+        expect(abs(settings.lyricsFontSize - 10.5) < 0.001, "default 10.5")
+        settings.lyricsFontSize = 30
+        expect(abs(settings.lyricsFontSize - 20) < 0.001, "clamp high 20")
+        settings.lyricsFontSize = 2
+        expect(abs(settings.lyricsFontSize - 8) < 0.001, "clamp low 8")
+        settings.lyricsFontSize = 15
+        let reloaded = AppearanceSettings(defaults: suite)
+        expect(abs(reloaded.lyricsFontSize - 15) < 0.001, "persisted 15")
+
+        let overrideName = "local.aria.music.selftest.font.override.\(UUID().uuidString)"
+        guard let overrideSuite = UserDefaults(suiteName: overrideName) else {
+            print("selftest: lyricsfont FAIL no override suite")
+            return false
+        }
+        defer { overrideSuite.removePersistentDomain(forName: overrideName) }
+        let overridden = AppearanceSettings(defaults: overrideSuite)
+        overridden.applyLaunchOverrides(arguments: ["Music", "--lyrics-font-size", "18"])
+        expect(abs(overridden.lyricsFontSize - 18) < 0.001, "launch override 18")
+        expect(abs(AppearanceSettings(defaults: overrideSuite).lyricsFontSize - 10.5) < 0.001,
+               "override not persisted")
+        return ok
     }
 
     private static func wait(until condition: () -> Bool, timeout: TimeInterval) {
