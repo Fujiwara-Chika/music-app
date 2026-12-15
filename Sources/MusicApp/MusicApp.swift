@@ -6,6 +6,11 @@ struct MusicAppMain: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var store = LibraryStore(defaults: LaunchSession.defaults)
     @StateObject private var player = PlayerEngine(defaults: LaunchSession.defaults)
+    @StateObject private var lyrics = LyricsController(cache: LyricsCache(directory: SnapshotWriter.defaultDirectory.appendingPathComponent("lyrics", isDirectory: true)))
+
+    /// What the window shows: the playing track, or the selected row when idle.
+    /// (The Task 7 lyrics menu acts on this.)
+    private var displayedTrack: Track? { player.currentTrack ?? store.selectedTrack }
 
     init() {
         // `音乐 --self-test [folder]` verifies scanning + playback without a window.
@@ -30,6 +35,7 @@ struct MusicAppMain: App {
                 .environmentObject(player.cursor)
                 .environmentObject(player.clock)
                 .environmentObject(player.bands)
+                .environmentObject(lyrics)
                 .preferredColorScheme(.dark)
                 .background(Palette.reference.windowBG)
                 .frame(minWidth: Metrics.windowMinWidth, minHeight: Metrics.windowMinHeight)
@@ -118,6 +124,7 @@ struct RootView: View {
     @Environment(\.palette) private var palette
     @EnvironmentObject private var store: LibraryStore
     @EnvironmentObject private var player: PlayerEngine
+    @EnvironmentObject private var lyrics: LyricsController
     /// Only used by the offscreen renderer, which cannot wait for a track change.
     var paletteOverride: Palette? = nil
     @StateObject private var theme = ThemeController()
@@ -144,6 +151,9 @@ struct RootView: View {
     /// The system banner for a track change. Nil until the window appears, and a
     /// no-op in processes without a bundle id (the render tools, the self test).
     @State private var notifier: NowPlayingNotifier?
+
+    /// The track the window is showing: the playing one, or the selected row.
+    private var displayedTrack: Track? { player.currentTrack ?? store.selectedTrack }
 
     private var shownPalette: Palette {
         (paletteOverride ?? theme.palette).washed(by: appearance.backgroundOpacity)
@@ -213,6 +223,7 @@ struct RootView: View {
             }
         }
         .onAppear(perform: applyLaunchOverrides)
+        .onAppear { lyrics.trackChanged(displayedTrack) }
         .task {
             guard !RenderMode.isOffscreen, mediaCenter == nil else { return }
             let centre = MediaCenter(player: player) { track in
@@ -267,6 +278,7 @@ struct RootView: View {
             adoptCurrentPalette()
         }
         .onChange(of: player.currentTrack?.id) { _, _ in adoptCurrentPalette() }
+        .onChange(of: displayedTrack?.id) { _, _ in lyrics.trackChanged(displayedTrack) }
         .onChange(of: theme.palette.token) { _, _ in
             // Keep the window itself in step, so resizing never reveals a seam.
             NSApp.keyWindow?.backgroundColor = NSColor(theme.palette.windowBG)
