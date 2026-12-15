@@ -3,6 +3,7 @@ import SwiftUI
 import Foundation
 import AVFoundation
 import MediaPlayer
+import MetalKit
 
 /// Headless smoke test: `Nocturne --self-test [folder]`
 ///
@@ -1930,13 +1931,27 @@ enum SelfTest {
         var searchDelay: TimeInterval = 0
         var fetchDelay: TimeInterval = 0
 
+        /// Keep NSLock calls in synchronous helpers: `lock()`/`unlock()` are
+        /// marked noasync and warn (Swift 6: error) when called inside `async`.
+        private func recordSearch() -> (delay: TimeInterval, snapshot: [NetEaseCandidate]) {
+            lock.lock(); defer { lock.unlock() }
+            _searchCalls += 1
+            return (searchDelay, results)
+        }
+
+        private func recordFetch(id: Int) -> (delay: TimeInterval, snapshot: String?) {
+            lock.lock(); defer { lock.unlock() }
+            _fetchCalls += 1
+            return (fetchDelay, lyrics[id])
+        }
+
         func search(query: String, limit: Int) async throws -> [NetEaseCandidate] {
-            lock.lock(); _searchCalls += 1; let delay = searchDelay; let snapshot = results; lock.unlock()
+            let (delay, snapshot) = recordSearch()
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             return snapshot
         }
         func fetchLyric(id: Int) async throws -> String? {
-            lock.lock(); _fetchCalls += 1; let delay = fetchDelay; let snapshot = lyrics[id]; lock.unlock()
+            let (delay, snapshot) = recordFetch(id: id)
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             return snapshot
         }
@@ -2239,11 +2254,23 @@ enum SelfTest {
         player.play(track, in: [track])
         wait(until: { player.isSpectrumTimerRunning }, timeout: 2)
         expect(player.isSpectrumTimerRunning, "spectrum timer runs while enabled")
+        expect(player.bands.isAnalyzable, "real track is analyzable")
         player.setSpectrumEnabled(false)
         expect(!player.showsSpectrum && !player.isSpectrumTimerRunning, "disabling stops spectrum timer")
         expect(player.isPlaying, "audio keeps playing with spectrum hidden")
         player.setSpectrumEnabled(true)
         expect(player.showsSpectrum && player.isSpectrumTimerRunning, "re-enabling resumes spectrum timer")
+        player.stop()
+
+        // The bundled demo library has no audio files: the analysis timer must
+        // stay off and the Metal renderer must be allowed to idle.
+        let demo = Track(title: "Demo", artist: "A", albumArtist: "A", album: "Alb",
+                         duration: 30)
+        player.play(demo, in: [demo])
+        wait(seconds: 0.1)
+        expect(player.isPlaying, "demo playback still runs")
+        expect(!player.bands.isAnalyzable, "demo track is not analyzable")
+        expect(!player.isSpectrumTimerRunning, "demo track keeps spectrum timer off")
         player.stop()
         return ok
     }
@@ -2258,6 +2285,16 @@ enum SelfTest {
         expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 120) == 60, "120 Hz display capped to 60")
         expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 60) == 60, "60 Hz display stays 60")
         expect(SpectrumMTKView.cappedFrameRate(screenMaximum: 30) == 30, "30 Hz display respected")
+
+        // Build the real renderer so the Swift-generated Metal shader source is
+        // compiled at least once; a failure flips `renderingUnavailable`.
+        if MTLCreateSystemDefaultDevice() != nil {
+            let bands = SpectrumBands()
+            let coordinator = SpectrumDisplayView.Coordinator(bands: bands)
+            expect(coordinator.mtlDevice != nil, "Metal device available")
+            wait(seconds: 0.05)
+            expect(!bands.renderingUnavailable, "generated Metal shader compiles")
+        }
         return ok
     }
 

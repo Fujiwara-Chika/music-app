@@ -140,10 +140,14 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var shouldAnimateUI: Bool { uiIsVisible && appIsActive }
     private var canRunSpectrum: Bool {
-        isPlaying && shouldAnimateUI && showsSpectrum && currentTrack?.url != nil
+        isPlaying && shouldAnimateUI && showsSpectrum && bands.isAnalyzable
     }
 
     private func updateSpectrumTimer() {
+        let analyzable = currentTrack?.url != nil
+        if bands.isAnalyzable != analyzable {
+            bands.isAnalyzable = analyzable
+        }
         if canRunSpectrum { startSpectrumTimer() } else { stopSpectrumTimer() }
     }
 

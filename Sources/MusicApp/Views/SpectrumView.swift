@@ -2,33 +2,47 @@ import SwiftUI
 
 /// The 56-bar LED spectrum strip along the bottom of the now-playing panel.
 ///
-/// Live rendering is a CADisplayLink-driven NSView (display refresh rate,
-/// highest available) drawing with CoreGraphics; the offscreen ImageRenderer
-/// path keeps a static SwiftUI Canvas because ImageRenderer cannot host AppKit
-/// views.
+/// Live rendering uses `SpectrumDisplayView` (MTKView + Metal fragment shader,
+/// capped at 60 fps). Offscreen ImageRenderer renders, and machines where Metal
+/// setup fails, use the SwiftUI Canvas fallback instead.
 struct SpectrumView: View {
     @EnvironmentObject private var bands: SpectrumBands
     @EnvironmentObject private var cursor: PlaybackCursor
 
+    private var isAnimating: Bool {
+        cursor.isPlaying && bands.isVisible && bands.isAppActive && bands.isAnalyzable
+    }
+
     var body: some View {
         if RenderMode.isOffscreen {
             Canvas { context, size in
-                let levels = (0..<SpectrumStyle.columns).map { index in
-                    index < bands.values.count ? min(1, max(0, bands.values[index])) : 0
+                Self.drawLevels(&context, size: size, values: bands.values)
+            }
+        } else if bands.renderingUnavailable {
+            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isAnimating)) { _ in
+                Canvas { context, size in
+                    Self.drawLevels(&context, size: size, values: bands.values)
                 }
-                let cells = max(1, Int(size.height / SpectrumStyle.cellPitch))
-                let layout = SpectrumGeometry.layout(
-                    levels: levels,
-                    peaks: Array(repeating: 0, count: SpectrumStyle.columns),
-                    cells: cells
-                )
-                Self.drawOffscreen(&context, size: size, layout: layout, cells: cells)
             }
         } else {
             SpectrumDisplayView(bands: bands,
                                 playing: cursor.isPlaying,
-                                animating: cursor.isPlaying && bands.isVisible && bands.isAppActive)
+                                animating: isAnimating)
         }
+    }
+
+    private static func drawLevels(_ context: inout GraphicsContext, size: CGSize,
+                                   values: [CGFloat]) {
+        let levels = (0..<SpectrumStyle.columns).map { index in
+            index < values.count ? min(1, max(0, values[index])) : 0
+        }
+        let cells = max(1, Int(size.height / SpectrumStyle.cellPitch))
+        let layout = SpectrumGeometry.layout(
+            levels: levels,
+            peaks: Array(repeating: 0, count: SpectrumStyle.columns),
+            cells: cells
+        )
+        drawOffscreen(&context, size: size, layout: layout, cells: cells)
     }
 
     private static func drawOffscreen(_ context: inout GraphicsContext, size: CGSize,
