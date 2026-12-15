@@ -424,7 +424,8 @@ final class LibraryStore: ObservableObject {
         for k in order {
             guard let items = buckets[k], let first = items.first else { continue }
             let songs: [Track]
-            if viewMode == .mood {
+            switch viewMode {
+            case .mood, .stats:
                 songs = items.sorted { a, b in
                     let album = a.album.localizedStandardCompare(b.album)
                     if album != .orderedSame { return album == .orderedAscending }
@@ -432,8 +433,10 @@ final class LibraryStore: ObservableObject {
                     if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
                     return a.title.localizedStandardCompare(b.title) == .orderedAscending
                 }
-            } else {
-                songs = items.sorted(by: Self.libraryOrder)
+            case .playlist, .albums:
+                songs = items.sorted(by: Self.trackOrder)
+            case .artists, .genres:
+                songs = Self.orderedTracksByAlbum(items)
             }
             let albumArtist = first.albumArtist.isEmpty ? first.artist : first.albumArtist
             switch viewMode {
@@ -454,7 +457,7 @@ final class LibraryStore: ObservableObject {
                     album: first.album,
                     albumArtist: albumArtist,
                     artist: first.artist,
-                    year: first.year,
+                    year: Self.albumYear(items),
                     trackCount: songs.count,
                     tracks: songs
                 ))
@@ -557,21 +560,47 @@ final class LibraryStore: ObservableObject {
         track.albumArtist.isEmpty ? track.artist : track.albumArtist
     }
 
-    /// Canonical library order, shared by the album grouping, the artist/genre
-    /// in-group order and the `#` column sort: album artist ascending, release
-    /// year descending (unknown years sink to the bottom), album title
-    /// ascending, then disc and track number.
-    static func libraryOrder(_ a: Track, _ b: Track) -> Bool {
-        let artist = libraryArtist(a).localizedStandardCompare(libraryArtist(b))
-        if artist != .orderedSame { return artist == .orderedAscending }
-        let aKnown = a.year > 0, bKnown = b.year > 0
-        if aKnown != bKnown { return aKnown }
-        if aKnown, a.year != b.year { return a.year > b.year }
-        let album = a.album.localizedStandardCompare(b.album)
-        if album != .orderedSame { return album == .orderedAscending }
+    /// Tracks inside one album: disc number, then track number, then title.
+    /// A compilation's per-track release-year tags must never reorder the
+    /// tracks of a multi-disc album.
+    static func trackOrder(_ a: Track, _ b: Track) -> Bool {
         if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
         if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
         return a.title.localizedStandardCompare(b.title) == .orderedAscending
+    }
+
+    /// The release year shown and ordered for an album: the newest positive
+    /// year among its tracks (0 when none carries one).
+    static func albumYear(_ tracks: [Track]) -> Int {
+        tracks.reduce(0) { max($0, $1.year > 0 ? $1.year : 0) }
+    }
+
+    /// Album blocks: album artist ascending, release year descending (unknown
+    /// years last), album title ascending.
+    static func albumBlockOrder(_ a: [Track], _ b: [Track]) -> Bool {
+        guard let fa = a.first, let fb = b.first else { return false }
+        let artist = libraryArtist(fa).localizedStandardCompare(libraryArtist(fb))
+        if artist != .orderedSame { return artist == .orderedAscending }
+        let ya = albumYear(a), yb = albumYear(b)
+        if (ya > 0) != (yb > 0) { return ya > 0 }
+        if ya > 0, ya != yb { return ya > yb }
+        let name = fa.album.localizedStandardCompare(fb.album)
+        if name != .orderedSame { return name == .orderedAscending }
+        return fa.albumKey.localizedStandardCompare(fb.albumKey) == .orderedAscending
+    }
+
+    /// Groups tracks into album blocks ordered by `albumBlockOrder`, with each
+    /// block's tracks in `trackOrder`. Used by the artist/genre in-group order
+    /// and the flattened `#` column sort.
+    static func orderedTracksByAlbum(_ items: [Track]) -> [Track] {
+        var buckets: [String: [Track]] = [:]
+        var keys: [String] = []
+        for track in items {
+            if buckets[track.albumKey] == nil { keys.append(track.albumKey) }
+            buckets[track.albumKey, default: []].append(track)
+        }
+        return keys.compactMap { buckets[$0] }.sorted(by: albumBlockOrder)
+            .flatMap { $0.sorted(by: trackOrder) }
     }
 
     func sortedTracks(by column: SortColumn) -> [Track] {
@@ -584,9 +613,9 @@ final class LibraryStore: ObservableObject {
         func compare(_ a: Track, _ b: Track) -> Bool {
             switch column {
             case .trackNumber:
-                // The natural library order: album artist, year desc, album,
-                // disc, track.
-                return Self.libraryOrder(a, b)
+                // Ordering for this column is assembled as album blocks in
+                // `sortedTracks(by:from:)`; this is only the pair fallback.
+                return Self.trackOrder(a, b)
             case .title:
                 let r = a.title.localizedStandardCompare(b.title)
                 if r != .orderedSame { return r == .orderedAscending }
@@ -628,8 +657,11 @@ final class LibraryStore: ObservableObject {
         let without = items.filter { !hasValue($0) }.sorted { a, b in
             a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
-        let forward = withValue.sorted(by: compare) + without
-        return ascending ? forward : withValue.sorted(by: compare).reversed() + without
+        let ordered: [Track] = column == .trackNumber
+            ? Self.orderedTracksByAlbum(withValue)
+            : withValue.sorted(by: compare)
+        let forward = ordered + without
+        return ascending ? forward : ordered.reversed() + without
     }
 
     func count(for section: LibrarySection) -> Int {

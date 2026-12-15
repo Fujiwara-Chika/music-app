@@ -1197,22 +1197,32 @@ enum SelfTest {
     }
 
     private static func checkOrder(_ store: LibraryStore) -> Bool {
-        let visible = store.allVisibleTracks
-        guard visible.count > 1 else { return false }
-        for i in 1..<visible.count where !libraryOrdered(visible[i - 1], visible[i]) {
-            print("selftest: order broken at \(i): \(describe(visible[i - 1])) → \(describe(visible[i]))")
-            return false
+        guard !store.groups.isEmpty else { return false }
+        var previous: AlbumGroup?
+        var checked = 0
+        for group in store.groups {
+            if let previous, !albumGroupOrdered(previous, group) {
+                print("selftest: album order broken: \(previous.albumArtist) \(previous.year) \(previous.album) → \(group.albumArtist) \(group.year) \(group.album)")
+                return false
+            }
+            let tracks = group.tracks
+            if tracks.count > 1 {
+                for i in 1..<tracks.count where !trackOrdered(tracks[i - 1], tracks[i]) {
+                    print("selftest: order broken at \(i): \(describe(tracks[i - 1])) → \(describe(tracks[i]))")
+                    return false
+                }
+            }
+            checked += tracks.count
+            previous = group
         }
-        // Disc numbers must actually exist somewhere, otherwise the disc-level
-        // assertion above never runs on real data.
         let multiDisc = store.tracks.filter { $0.discNumber > 1 }.count
-        print("selftest: rows ordered album artist → year desc → album → disc → track (\(multiDisc) tracks beyond disc 1)")
+        print("selftest: albums ordered album artist → year desc → album; tracks disc → track (\(checked) tracks, \(multiDisc) beyond disc 1)")
         return true
     }
 
     /// Artist / genre groups span many albums, so their songs must be ordered
-    /// album by album — otherwise every album's "01" stacks at the top of the
-    /// group (which is exactly how this looked to the user).
+    /// album block by album block — otherwise every album's "01" stacks at the
+    /// top of the group (which is exactly how this looked to the user).
     private static func checkArtistGroups(_ store: LibraryStore) -> Bool {
         let previousMode = store.viewMode
         store.viewMode = .artists
@@ -1224,19 +1234,31 @@ enum SelfTest {
             guard tracks.count > 1 else { continue }
             checkedGroups += 1
             checkedTracks += tracks.count
+            var blocks: [[Track]] = []
+            for track in tracks {
+                if let last = blocks.last, last.first?.albumKey == track.albumKey {
+                    blocks[blocks.count - 1].append(track)
+                } else {
+                    blocks.append([track])
+                }
+            }
             var seenAlbums: Set<String> = []
-            for i in 1..<tracks.count {
-                let a = tracks[i - 1], b = tracks[i]
-                if !libraryOrdered(a, b) {
-                    print("selftest: artist group \(group.album) order broken at \(i): \(describe(a)) → \(describe(b))")
+            for block in blocks {
+                guard let key = block.first?.albumKey, seenAlbums.insert(key).inserted else {
+                    print("selftest: artist group \(group.album) album blocks interleaved")
                     return false
                 }
-                if a.albumKey != b.albumKey {
-                    if seenAlbums.contains(b.albumKey) {
-                        print("selftest: artist group \(group.album) album blocks interleaved at \(i): \(b.album)")
-                        return false
-                    }
-                    seenAlbums.insert(a.albumKey)
+            }
+            if blocks.count > 1 {
+                for i in 1..<blocks.count where !albumBlockOrdered(blocks[i - 1], blocks[i]) {
+                    print("selftest: artist group \(group.album) album order broken: \(blocks[i - 1].first?.album ?? "") → \(blocks[i].first?.album ?? "")")
+                    return false
+                }
+            }
+            for block in blocks where block.count > 1 {
+                for i in 1..<block.count where !trackOrdered(block[i - 1], block[i]) {
+                    print("selftest: artist group \(group.album) track order broken at \(i): \(describe(block[i - 1])) → \(describe(block[i]))")
+                    return false
                 }
             }
         }
@@ -1244,11 +1266,12 @@ enum SelfTest {
             print("selftest: no multi-track artist groups to check")
             return false
         }
-        print("selftest: \(checkedGroups) artist groups ordered album artist → year desc → album → disc → track (\(checkedTracks) tracks)")
+        print("selftest: \(checkedGroups) artist groups ordered album blocks (album artist → year desc → album) and disc → track inside each album (\(checkedTracks) tracks)")
         return true
     }
 
-    /// Clicking the `#` column must produce the same chain, flattened.
+    /// Clicking the `#` column must produce the same order as the grouped layout,
+    /// flattened.
     private static func checkColumnSort(_ store: LibraryStore) -> Bool {
         store.toggleSort(.trackNumber)
         defer { store.toggleSort(.trackNumber); store.toggleSort(.trackNumber) }
@@ -1264,11 +1287,12 @@ enum SelfTest {
             print("selftest: sorted rows are not flat (\(flat.count) vs \(store.filteredTracks.count))")
             return false
         }
-        for i in 1..<flat.count where !libraryOrdered(flat[i - 1], flat[i]) {
-            print("selftest: column sort broken at \(i): \(describe(flat[i - 1])) → \(describe(flat[i]))")
+        let grouped = store.groups.flatMap(\.tracks)
+        guard flat.map(\.id) == grouped.map(\.id) else {
+            print("selftest: column sort differs from grouped library order")
             return false
         }
-        print("selftest: # column sorted album artist → year desc → album → disc → track over \(flat.count) tracks")
+        print("selftest: # column matches grouped order (album artist → year desc → album, disc → track) over \(flat.count) tracks")
         print("selftest: first 3 — \(flat.prefix(3).map(describe).joined(separator: " | "))")
         return true
     }
@@ -1311,21 +1335,53 @@ enum SelfTest {
             print("selftest: year order wrong: \(yearOrder) want \(wantYears)")
             return false
         }
+        // 同一张多碟专辑内，曲目自带的不同 year 标签不能打乱 Disc → Track
+        store.tracks = [
+            make("Disc2Newer", 2, 1, album: "Best Of", year: 2022),
+            make("Disc1OldT2", 1, 2, album: "Best Of", year: 2009),
+            make("Disc1OldT1", 1, 1, album: "Best Of", year: 2009)
+        ]
+        let mixed = store.allVisibleTracks.map { "\($0.discNumber)-\($0.trackNumber)" }
+        let wantMixed = ["1-1", "1-2", "2-1"]
+        guard mixed == wantMixed else {
+            print("selftest: mixed-year album track order wrong: \(mixed) want \(wantMixed)")
+            return false
+        }
+        guard store.groups.first?.year == 2022 else {
+            print("selftest: album year should use the newest track year (2022), got \(store.groups.first?.year ?? -1)")
+            return false
+        }
         print("selftest: multi-disc album ordered disc → track; library ordered album artist → year desc → album")
         return true
     }
 
-    private static func libraryOrdered(_ a: Track, _ b: Track) -> Bool {
-        let artistA = LibraryStore.libraryArtist(a), artistB = LibraryStore.libraryArtist(b)
-        if artistA != artistB { return artistA.localizedStandardCompare(artistB) != .orderedDescending }
-        let aKnown = a.year > 0, bKnown = b.year > 0
-        if aKnown != bKnown { return aKnown }
-        if aKnown, a.year != b.year { return a.year > b.year }
-        let album = a.album.localizedStandardCompare(b.album)
-        if album != .orderedSame { return album == .orderedAscending }
+    private static func trackOrdered(_ a: Track, _ b: Track) -> Bool {
         if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
         if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
         return a.title.localizedStandardCompare(b.title) != .orderedDescending
+    }
+
+    private static func albumYearOf(_ tracks: [Track]) -> Int {
+        tracks.reduce(0) { max($0, $1.year > 0 ? $1.year : 0) }
+    }
+
+    private static func albumGroupOrdered(_ a: AlbumGroup, _ b: AlbumGroup) -> Bool {
+        let artist = a.albumArtist.localizedStandardCompare(b.albumArtist)
+        if artist != .orderedSame { return artist == .orderedAscending }
+        let aKnown = a.year > 0, bKnown = b.year > 0
+        if aKnown != bKnown { return aKnown }
+        if aKnown, a.year != b.year { return a.year > b.year }
+        return a.album.localizedStandardCompare(b.album) != .orderedDescending
+    }
+
+    private static func albumBlockOrdered(_ a: [Track], _ b: [Track]) -> Bool {
+        guard let fa = a.first, let fb = b.first else { return true }
+        let artistA = LibraryStore.libraryArtist(fa), artistB = LibraryStore.libraryArtist(fb)
+        if artistA != artistB { return artistA.localizedStandardCompare(artistB) != .orderedDescending }
+        let ya = albumYearOf(a), yb = albumYearOf(b)
+        if (ya > 0) != (yb > 0) { return ya > 0 }
+        if ya > 0, ya != yb { return ya > yb }
+        return fa.album.localizedStandardCompare(fb.album) != .orderedDescending
     }
 
     private static func describe(_ t: Track) -> String {
