@@ -1653,6 +1653,11 @@ enum SelfTest {
         // UTF-16 解码
         let utf16 = "[00:02.00]wide".data(using: .utf16)!
         expect(LRC.decodeText(utf16)?.contains("wide") == true, "utf16 decode")
+        // GB18030 解码
+        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
+            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let gbData = "[00:10.00]中文歌词".data(using: gb18030)!
+        expect(LRC.decodeText(gbData)?.contains("中文歌词") == true, "gb18030 decode")
         return ok
     }
 

@@ -84,18 +84,54 @@ enum LRC {
         return LyricDocument(lines: lines, hasTimeline: true, source: source)
     }
 
-    /// Decodes lyric bytes: UTF-8 (BOM stripped), then UTF-16, then GB18030.
+    /// Decodes lyric bytes: UTF-8, UTF-16 only when signalled by a BOM or a
+    /// clear zero-byte pattern, GB18030 otherwise, with a final UTF-16 fallback.
     static func decodeText(_ data: Data) -> String? {
-        if let text = String(data: data, encoding: .utf8) {
-            return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
-        }
-        if let text = String(data: data, encoding: .utf16) {
-            return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
-        }
         let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
             CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        let utf16Encoding = utf16EncodingHint(for: data)
+        if let text = String(data: data, encoding: .utf8),
+           !(utf16Encoding != nil && text.contains("\u{0}")) {
+            return strippingBOM(text)
+        }
+        if let encoding = utf16Encoding,
+           let text = String(data: data, encoding: encoding) {
+            return strippingBOM(text)
+        }
         if let text = String(data: data, encoding: gb18030) {
-            return text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+            return strippingBOM(text)
+        }
+        if let text = String(data: data, encoding: .utf16) {
+            return strippingBOM(text)
+        }
+        return nil
+    }
+
+    private static func strippingBOM(_ text: String) -> String {
+        text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+    }
+
+    /// Returns a UTF-16 encoding only when the bytes carry a UTF-16 BOM or an
+    /// alternating zero-byte pattern typical of UTF-16 ASCII/Latin text.
+    private static func utf16EncodingHint(for data: Data) -> String.Encoding? {
+        guard data.count >= 2 else { return nil }
+        let bytes = [UInt8](data)
+        if bytes[0] == 0xFF && bytes[1] == 0xFE { return .utf16 }
+        if bytes[0] == 0xFE && bytes[1] == 0xFF { return .utf16 }
+        guard bytes.count >= 4, bytes.count % 2 == 0 else { return nil }
+        var evenZeros = 0
+        var oddZeros = 0
+        let pairs = bytes.count / 2
+        for index in 0..<pairs {
+            if bytes[index * 2] == 0 { evenZeros += 1 }
+            if bytes[index * 2 + 1] == 0 { oddZeros += 1 }
+        }
+        let threshold = max(2, pairs / 5)
+        if oddZeros >= threshold && evenZeros * 3 <= oddZeros {
+            return .utf16LittleEndian
+        }
+        if evenZeros >= threshold && oddZeros * 3 <= evenZeros {
+            return .utf16BigEndian
         }
         return nil
     }
