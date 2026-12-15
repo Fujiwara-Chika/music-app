@@ -1205,7 +1205,7 @@ enum SelfTest {
         // Disc numbers must actually exist somewhere, otherwise the disc-level
         // assertion above never runs on real data.
         let multiDisc = store.tracks.filter { $0.discNumber > 1 }.count
-        print("selftest: rows ordered artist → album → disc → track (\(multiDisc) tracks beyond disc 1)")
+        print("selftest: rows ordered album artist → year desc → album → disc → track (\(multiDisc) tracks beyond disc 1)")
         return true
     }
 
@@ -1226,22 +1226,16 @@ enum SelfTest {
             var seenAlbums: Set<String> = []
             for i in 1..<tracks.count {
                 let a = tracks[i - 1], b = tracks[i]
-                let album = a.album.localizedStandardCompare(b.album)
-                if album == .orderedSame {
-                    if a.discNumber != b.discNumber ? a.discNumber > b.discNumber : a.trackNumber > b.trackNumber {
-                        print("selftest: artist group \(group.album) out of track order at \(i)")
-                        return false
-                    }
-                } else {
-                    if album == .orderedDescending {
-                        print("selftest: artist group \(group.album) albums out of order at \(i): \(a.album) → \(b.album)")
-                        return false
-                    }
-                    if seenAlbums.contains(b.album) {
+                if !libraryOrdered(a, b) {
+                    print("selftest: artist group \(group.album) order broken at \(i): \(describe(a)) → \(describe(b))")
+                    return false
+                }
+                if a.albumKey != b.albumKey {
+                    if seenAlbums.contains(b.albumKey) {
                         print("selftest: artist group \(group.album) album blocks interleaved at \(i): \(b.album)")
                         return false
                     }
-                    seenAlbums.insert(a.album)
+                    seenAlbums.insert(a.albumKey)
                 }
             }
         }
@@ -1249,7 +1243,7 @@ enum SelfTest {
             print("selftest: no multi-track artist groups to check")
             return false
         }
-        print("selftest: \(checkedGroups) artist groups ordered album → disc → track (\(checkedTracks) tracks)")
+        print("selftest: \(checkedGroups) artist groups ordered album artist → year desc → album → disc → track (\(checkedTracks) tracks)")
         return true
     }
 
@@ -1273,7 +1267,7 @@ enum SelfTest {
             print("selftest: column sort broken at \(i): \(describe(flat[i - 1])) → \(describe(flat[i]))")
             return false
         }
-        print("selftest: # column sorted artist → album → disc → track over \(flat.count) tracks")
+        print("selftest: # column sorted album artist → year desc → album → disc → track over \(flat.count) tracks")
         print("selftest: first 3 — \(flat.prefix(3).map(describe).joined(separator: " | "))")
         return true
     }
@@ -1282,9 +1276,12 @@ enum SelfTest {
     /// against a synthetic album instead of waiting for the right CD box set.
     private static func checkDiscOrder() -> Bool {
         let store = makeStore()
-        func make(_ title: String, _ disc: Int, _ track: Int, album: String = "Box Set") -> Track {
-            Track(title: title, artist: "Aimer", albumArtist: "Aimer", album: album,
-                  trackNumber: track, discNumber: disc)
+        func make(_ title: String, _ disc: Int, _ track: Int, album: String = "Box Set",
+                  year: Int = 0, albumArtist: String = "Aimer") -> Track {
+            var t = Track(title: title, artist: "Aimer", albumArtist: albumArtist, album: album,
+                          trackNumber: track, discNumber: disc)
+            t.year = year
+            return t
         }
         store.tracks = [
             make("L2", 2, 2), make("L1", 1, 2), make("R1", 1, 1, album: "Another"),
@@ -1298,15 +1295,31 @@ enum SelfTest {
             print("selftest: disc order wrong: \(order) want \(want)")
             return false
         }
-        print("selftest: multi-disc album ordered disc → track (\(order.joined(separator: " ")))")
+        // 专辑艺术家 → 年代降序（未知年份最后） → 专辑名 → Disc → Track
+        store.tracks = [
+            make("Y2015B", 1, 1, album: "Album B", year: 2015),
+            make("Y2015A", 1, 1, album: "Album A", year: 2015),
+            make("Y2010", 1, 1, album: "Zzz Old", year: 2010),
+            make("YNone", 1, 1, album: "Aaa Unknown", year: 0),
+            make("OtherArtist", 1, 1, album: "Album A", year: 2000, albumArtist: "B")
+        ]
+        let yearOrder = store.allVisibleTracks.map { "\(LibraryStore.libraryArtist($0))-\($0.year)-\($0.album)" }
+        let wantYears = ["Aimer-2015-Album A", "Aimer-2015-Album B", "Aimer-2010-Zzz Old",
+                         "Aimer-0-Aaa Unknown", "B-2000-Album A"]
+        guard yearOrder == wantYears else {
+            print("selftest: year order wrong: \(yearOrder) want \(wantYears)")
+            return false
+        }
+        print("selftest: multi-disc album ordered disc → track; library ordered album artist → year desc → album")
         return true
     }
 
     private static func libraryOrdered(_ a: Track, _ b: Track) -> Bool {
         let artistA = LibraryStore.libraryArtist(a), artistB = LibraryStore.libraryArtist(b)
-        if artistA != artistB {
-            return artistA.localizedStandardCompare(artistB) != .orderedDescending
-        }
+        if artistA != artistB { return artistA.localizedStandardCompare(artistB) != .orderedDescending }
+        let aKnown = a.year > 0, bKnown = b.year > 0
+        if aKnown != bKnown { return aKnown }
+        if aKnown, a.year != b.year { return a.year > b.year }
         let album = a.album.localizedStandardCompare(b.album)
         if album != .orderedSame { return album == .orderedAscending }
         if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }

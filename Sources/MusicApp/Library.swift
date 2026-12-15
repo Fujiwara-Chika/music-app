@@ -423,15 +423,17 @@ final class LibraryStore: ObservableObject {
         var result: [AlbumGroup] = []
         for k in order {
             guard let items = buckets[k], let first = items.first else { continue }
-            // Inside a group the album always comes first: in the artist and
-            // genre views one group spans many albums, and ordering those songs by
-            // disc/track alone stacks every album's "01" at the top.
-            let songs = items.sorted { a, b in
-                let album = a.album.localizedStandardCompare(b.album)
-                if album != .orderedSame { return album == .orderedAscending }
-                if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
-                if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
-                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            let songs: [Track]
+            if viewMode == .mood {
+                songs = items.sorted { a, b in
+                    let album = a.album.localizedStandardCompare(b.album)
+                    if album != .orderedSame { return album == .orderedAscending }
+                    if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
+                    if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
+                    return a.title.localizedStandardCompare(b.title) == .orderedAscending
+                }
+            } else {
+                songs = items.sorted(by: Self.libraryOrder)
             }
             let albumArtist = first.albumArtist.isEmpty ? first.artist : first.albumArtist
             switch viewMode {
@@ -470,18 +472,19 @@ final class LibraryStore: ObservableObject {
                 let lt = left?.tempo ?? 0, rt = right?.tempo ?? 0
                 if lt != rt { return lt < rt }
                 return a.album.localizedStandardCompare(b.album) == .orderedAscending
-            case .playlist:
-                // Library order: artist first, then the album title. Sorting by
-                // year (as the reference screenshot does for one artist) puts
-                // every 2015 album of every artist ahead of everything else,
-                // which is not a music library order.
-                let r = a.albumArtist.localizedStandardCompare(b.albumArtist)
-                if r != .orderedSame { return r == .orderedAscending }
+            case .playlist, .albums:
+                // Album headers and library groups: album artist first, then the
+                // release year descending (newest first; unknown years last),
+                // then the album title.
+                let artist = a.albumArtist.localizedStandardCompare(b.albumArtist)
+                if artist != .orderedSame { return artist == .orderedAscending }
+                let aKnown = a.year > 0, bKnown = b.year > 0
+                if aKnown != bKnown { return aKnown }
+                if aKnown, a.year != b.year { return a.year > b.year }
                 let name = a.album.localizedStandardCompare(b.album)
                 if name != .orderedSame { return name == .orderedAscending }
-                if a.year != b.year { return a.year < b.year }
                 return (a.tracks.first?.trackNumber ?? 0) < (b.tracks.first?.trackNumber ?? 0)
-            case .albums, .artists, .genres, .stats:
+            case .artists, .genres, .stats:
                 return a.album.localizedStandardCompare(b.album) == .orderedAscending
             }
         }
@@ -554,6 +557,23 @@ final class LibraryStore: ObservableObject {
         track.albumArtist.isEmpty ? track.artist : track.albumArtist
     }
 
+    /// Canonical library order, shared by the album grouping, the artist/genre
+    /// in-group order and the `#` column sort: album artist ascending, release
+    /// year descending (unknown years sink to the bottom), album title
+    /// ascending, then disc and track number.
+    static func libraryOrder(_ a: Track, _ b: Track) -> Bool {
+        let artist = libraryArtist(a).localizedStandardCompare(libraryArtist(b))
+        if artist != .orderedSame { return artist == .orderedAscending }
+        let aKnown = a.year > 0, bKnown = b.year > 0
+        if aKnown != bKnown { return aKnown }
+        if aKnown, a.year != b.year { return a.year > b.year }
+        let album = a.album.localizedStandardCompare(b.album)
+        if album != .orderedSame { return album == .orderedAscending }
+        if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
+        if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
+        return a.title.localizedStandardCompare(b.title) == .orderedAscending
+    }
+
     func sortedTracks(by column: SortColumn) -> [Track] {
         sortedTracks(by: column, from: filteredTracks)
     }
@@ -564,14 +584,9 @@ final class LibraryStore: ObservableObject {
         func compare(_ a: Track, _ b: Track) -> Bool {
             switch column {
             case .trackNumber:
-                // The natural library order: artist, album, disc, track.
-                let artist = Self.libraryArtist(a).localizedStandardCompare(Self.libraryArtist(b))
-                if artist != .orderedSame { return artist == .orderedAscending }
-                let album = a.album.localizedStandardCompare(b.album)
-                if album != .orderedSame { return album == .orderedAscending }
-                if a.discNumber != b.discNumber { return a.discNumber < b.discNumber }
-                if a.trackNumber != b.trackNumber { return a.trackNumber < b.trackNumber }
-                return a.title.localizedStandardCompare(b.title) == .orderedAscending
+                // The natural library order: album artist, year desc, album,
+                // disc, track.
+                return Self.libraryOrder(a, b)
             case .title:
                 let r = a.title.localizedStandardCompare(b.title)
                 if r != .orderedSame { return r == .orderedAscending }
