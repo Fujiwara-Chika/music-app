@@ -8,6 +8,15 @@ enum NetEaseError: Error, Equatable {
 protocol LyricSearching: Sendable {
     func search(query: String, limit: Int) async throws -> [NetEaseCandidate]
     func fetchLyric(id: Int) async throws -> String?
+    /// Provider-specific fetch hook; providers whose lyric lookup needs more
+    /// than an integer id (for example KuGou's hash) override this.
+    func fetchLyric(for candidate: NetEaseCandidate) async throws -> String?
+}
+
+extension LyricSearching {
+    func fetchLyric(for candidate: NetEaseCandidate) async throws -> String? {
+        try await fetchLyric(id: candidate.id)
+    }
 }
 
 /// Minimal client for NetEase's public search and lyric endpoints. Only the

@@ -1763,6 +1763,32 @@ enum SelfTest {
         expect((try? NetEaseClient.decodeLyric(Data(#"{"code":200}"#.utf8))) == nil, "missing lrc -> nil")
         expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00]暂无歌词"}}"#.utf8))) == nil, "placeholder -> nil")
         expect((try? NetEaseClient.decodeLyric(Data(#"{"lrc":{"lyric":"[00:00.00] 作曲 : n-buna\n[00:05.00]纯音乐，请欣赏"}}"#.utf8))) == nil, "pure music -> nil")
+
+        // KuGou: search metadata, lyric candidate, and base64 LRC download.
+        let kugouSearchJSON = #"{"data":{"info":[{"hash":"e9c706572a1636f6e7881945d1c097e6","songname":"月を見ていた","singername":"米津玄師","album_name":"月を見ていた","duration":252}]}}"#
+        let kugou = (try? KugouClient.decodeSearch(Data(kugouSearchJSON.utf8))) ?? []
+        expect(kugou.count == 1, "kugou search count")
+        expect(kugou.first?.provider == .kugou && kugou.first?.providerID == "e9c706572a1636f6e7881945d1c097e6", "kugou provider/hash")
+        expect(kugou.first?.title == "月を見ていた" && kugou.first?.artist == "米津玄師" && kugou.first?.album == "月を見ていた", "kugou metadata")
+        let kugouCandidates = (try? KugouClient.decodeLyricSearch(Data(#"{"candidates":[{"id":"135","accesskey":"ABC","song":"月を見ていた","singer":"米津玄師","duration":252000}]}"#.utf8))) ?? []
+        expect(kugouCandidates.first?.id == "135" && kugouCandidates.first?.accessKey == "ABC" && kugouCandidates.first?.duration == 252, "kugou lyric candidate decode")
+        let kugouLRC = "[00:00.00]月を見ていた"
+        let kugouDownload = #"{"status":200,"content":"\#(Data(kugouLRC.utf8).base64EncodedString())"}"#
+        expect((try? KugouClient.decodeLyric(Data(kugouDownload.utf8))) == kugouLRC, "kugou base64 lrc decode")
+        let kugouPlaceholder = #"{"status":200,"content":"\#(Data("[00:00.00]暂无歌词".utf8).base64EncodedString())"}"#
+        expect((try? KugouClient.decodeLyric(Data(kugouPlaceholder.utf8))) == nil, "kugou placeholder -> nil")
+
+        // LRCLIB: search hits, instrumental filtering, synced and plain lyrics.
+        let lrclibSearch = #"[{"id":2687801,"trackName":"月を見ていた","artistName":"米津玄師","albumName":"月を見ていた","duration":252.0,"instrumental":false}]"#
+        let lrclib = (try? LRCLIBClient.decodeSearch(Data(lrclibSearch.utf8))) ?? []
+        expect(lrclib.count == 1 && lrclib.first?.provider == .lrclib && lrclib.first?.providerID == "2687801", "lrclib search provider/id")
+        expect(lrclib.first?.title == "月を見ていた" && lrclib.first?.artist == "米津玄師", "lrclib metadata")
+        let lrclibInstrumental = #"[{"id":1,"trackName":"X","artistName":"A","duration":10,"instrumental":true}]"#
+        expect(((try? LRCLIBClient.decodeSearch(Data(lrclibInstrumental.utf8))) ?? []).isEmpty, "lrclib instrumental filtered")
+        let lrclibLyricJSON = #"{"id":2687801,"instrumental":false,"syncedLyrics":"[00:01.00]月","plainLyrics":"月"}"#
+        expect((try? LRCLIBClient.decodeLyric(Data(lrclibLyricJSON.utf8))) == "[00:01.00]月", "lrclib prefers synced lyric")
+        let lrclibPlainJSON = #"{"id":2,"instrumental":false,"syncedLyrics":null,"plainLyrics":"月\n空"}"#
+        expect((try? LRCLIBClient.decodeLyric(Data(lrclibPlainJSON.utf8))) == "月\n空", "lrclib plain fallback")
         return ok
     }
 
@@ -1827,6 +1853,9 @@ enum SelfTest {
         let a = NetEaseCandidate(id: 10, title: "Same", artist: "A", album: "", duration: 100)
         let b = NetEaseCandidate(id: 11, title: "Same", artist: "A", album: "", duration: 100)
         expect(NetEaseRanking.rank([a, b], title: "Same", artist: "A", duration: 100).map(\.id) == [10, 11], "stable tie order")
+        // Japanese metadata prefers KuGou; other metadata starts with NetEase.
+        expect(LyricProvider.autoOrder(title: "月を見ていた", artist: "米津玄師").first == .kugou, "kana prefers kugou")
+        expect(LyricProvider.autoOrder(title: "Hello", artist: "Adele").first == .netEase, "latin prefers netease")
         return ok
     }
 
@@ -2112,6 +2141,39 @@ enum SelfTest {
         expect(chooseCtrl.document?.lines.first?.text != "stale", "stale manual lyric must not leak onto Beta")
         expect(chooseCtrl.document == nil, "Beta resolves to no lyric (empty)")
         expect(chooseCache.record(for: alphaTrack, manualOnly: true) == nil, "no manual record saved for Alpha")
+
+        // Multiple providers: when NetEase returns nothing, KuGou is tried next
+        // and its result is tagged, fetched and cached with its own source.
+        let multiNet = FakeLyricClient()
+        let multiKugou = FakeLyricClient()
+        multiKugou.results = [NetEaseCandidate(id: 90, title: "Test Song", artist: "Singer", album: "Album", duration: 200)]
+        multiKugou.lyrics = [90: "[00:01.00]kugou lyric"]
+        let multiCache = LyricsCache(directory: dir.appendingPathComponent("multi"))
+        let multiController = LyricsController(cache: multiCache, providers: [
+            LyricProviderClient(provider: .netEase, client: multiNet),
+            LyricProviderClient(provider: .kugou, client: multiKugou)
+        ])
+        var multiTrack = Track(title: "Test Song", artist: "Singer", albumArtist: "Singer", album: "Album", duration: 200)
+        multiTrack.lyrics = []
+        multiController.trackChanged(multiTrack)
+        wait(until: { multiController.status == .loaded }, timeout: 5)
+        expect(multiController.document?.lines.first?.text == "kugou lyric", "multi-source falls back to kugou")
+        expect(multiNet.searchCalls == 3 && multiKugou.searchCalls == 1,
+               "fallback tried netease queries then kugou, got \(multiNet.searchCalls)/\(multiKugou.searchCalls)")
+        let multiRecord = multiCache.record(for: multiTrack, manualOnly: false)
+        expect(multiRecord?.source == "kugou" && multiRecord?.sourceID == "90", "cache stores kugou source")
+        expect(multiRecord?.document()?.source == .kugou(hash: "90", title: "Test Song", artist: "Singer"), "kugou cache source round-trip")
+
+        // Manual search aggregates providers and tags each hit; choosing a
+        // KuGou hit persists it as a manual record for that provider.
+        Task { await multiController.search(query: "Test Song Singer") }
+        wait(until: { !multiController.isSearching && !multiController.candidates.isEmpty }, timeout: 5)
+        expect(multiController.candidates.first?.provider == .kugou, "manual search aggregates and tags provider")
+        if let chosenKugou = multiController.candidates.first {
+            Task { await multiController.choose(chosenKugou) }
+            wait(until: { multiCache.record(for: multiTrack, manualOnly: true)?.source == "kugou" }, timeout: 5)
+            expect(multiCache.record(for: multiTrack, manualOnly: true)?.source == "kugou", "manual kugou record saved")
+        }
         return ok
     }
 

@@ -6,6 +6,14 @@ struct NetEaseCandidate: Hashable, Sendable {
     let artist: String
     let album: String
     let duration: TimeInterval
+    var provider: LyricProvider = .netEase
+    var providerID: String = ""
+
+    /// Stable identity across providers; NetEase historically exposes only the
+    /// numeric id while KuGou/LRCLIB carry their own string key.
+    var cacheKey: String {
+        "\(provider.rawValue):\(providerID.isEmpty ? String(id) : providerID)"
+    }
 }
 
 /// Pure matching/scoring used both to order search hits and to decide whether
