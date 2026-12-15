@@ -43,6 +43,21 @@ final class LyricsController: ObservableObject {
             return
         }
 
+        // Instrumental titles never auto-match lyrics. An explicitly chosen
+        // manual lyric still wins, but cached online lyrics must not reappear.
+        if NetEaseRanking.isInstrumental(track.title) {
+            if let doc = cache.record(for: track, manualOnly: true)?.document() {
+                cache.keep(doc, for: track)
+                document = doc
+                status = .loaded
+                return
+            }
+            document = nil
+            status = .empty
+            cache.markNotFound(for: track)
+            return
+        }
+
         // 1. In-memory LRU (a hit also refreshes recency).
         if let doc = cache.memoryDocument(for: track) {
             document = doc
@@ -96,35 +111,54 @@ final class LyricsController: ObservableObject {
                 return
             }
 
-            // Online auto-fetch: confidence-gated and capped at 3 candidates.
-            let query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
+            // Online auto-fetch: artist > album > title matching with ordered
+            // fallback queries, capped at 4 lyric fetches per track.
+            let queries = NetEaseRanking.searchQueries(title: track.title, artist: track.artist, album: track.album)
+            var attempted = Set<Int>()
+            var fetchBudget = 4
+            var loaded = false
             do {
-                let results = try await self.client.search(query: query, limit: 10)
-                let ranked = NetEaseRanking.rank(results, title: track.title, artist: track.artist, duration: track.duration)
-                    .filter { NetEaseRanking.isConfident($0, title: track.title, artist: track.artist, duration: track.duration) }
-                for candidate in ranked.prefix(3) {
-                    guard let text = try? await self.client.fetchLyric(id: candidate.id),
-                          let doc = LRC.parse(text, source: .netEase(id: candidate.id, title: candidate.title, artist: candidate.artist)) else {
-                        continue
-                    }
+                for query in queries {
                     guard gen == self.generation, self.activeTrack?.id == track.id else { return }
-                    self.cache.keep(doc, for: track)
-                    self.document = doc
-                    self.status = .loaded
-                    self.cache.save(LyricCacheRecord(
-                        key: LyricsCache.key(for: track),
-                        title: track.title,
-                        artist: track.artist,
-                        source: "netEase",
-                        netEaseID: candidate.id,
-                        manual: false,
-                        text: text,
-                        updatedAt: Date()))
-                    return
+                    let results = try await self.client.search(query: query, limit: 10)
+                    guard gen == self.generation, self.activeTrack?.id == track.id else { return }
+                    let ranked = NetEaseRanking.rank(results, title: track.title, artist: track.artist,
+                                                    album: track.album, duration: track.duration)
+                        .filter {
+                            NetEaseRanking.isConfident($0, title: track.title, artist: track.artist,
+                                                      album: track.album, duration: track.duration)
+                        }
+                    for candidate in ranked {
+                        guard fetchBudget > 0 else { break }
+                        guard attempted.insert(candidate.id).inserted else { continue }
+                        fetchBudget -= 1
+                        guard let text = try? await self.client.fetchLyric(id: candidate.id),
+                              let doc = LRC.parse(text, source: .netEase(id: candidate.id, title: candidate.title, artist: candidate.artist)) else {
+                            continue
+                        }
+                        guard gen == self.generation, self.activeTrack?.id == track.id else { return }
+                        self.cache.keep(doc, for: track)
+                        self.document = doc
+                        self.status = .loaded
+                        self.cache.save(LyricCacheRecord(
+                            key: LyricsCache.key(for: track),
+                            title: track.title,
+                            artist: track.artist,
+                            source: "netEase",
+                            netEaseID: candidate.id,
+                            manual: false,
+                            text: text,
+                            updatedAt: Date()))
+                        loaded = true
+                        break
+                    }
+                    if loaded || fetchBudget == 0 { break }
                 }
                 guard gen == self.generation, self.activeTrack?.id == track.id else { return }
-                self.cache.markNotFound(for: track)
-                self.status = .empty
+                if !loaded {
+                    self.cache.markNotFound(for: track)
+                    self.status = .empty
+                }
             } catch {
                 guard gen == self.generation, self.activeTrack?.id == track.id else { return }
                 self.cache.markFailed(for: track)
@@ -142,6 +176,11 @@ final class LyricsController: ObservableObject {
     /// Runs a manual search against the active track and stores ranked results.
     func search(query: String) async {
         guard let track = activeTrack else { return }
+        if NetEaseRanking.isInstrumental(track.title) {
+            candidates = []
+            searchError = nil
+            return
+        }
         let gen = generation
         isSearching = true
         searchError = nil
@@ -149,7 +188,8 @@ final class LyricsController: ObservableObject {
         do {
             let results = try await client.search(query: query, limit: 10)
             guard gen == generation, activeTrack?.id == track.id else { return }
-            candidates = NetEaseRanking.rank(results, title: track.title, artist: track.artist, duration: track.duration)
+            candidates = NetEaseRanking.rank(results, title: track.title, artist: track.artist,
+                                             album: track.album, duration: track.duration)
         } catch {
             guard gen == generation, activeTrack?.id == track.id else { return }
             candidates = []

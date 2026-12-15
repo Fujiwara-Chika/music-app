@@ -1777,13 +1777,52 @@ enum SelfTest {
         let unrelated = NetEaseCandidate(id: 4, title: "全然違う", artist: "Aimer", album: "DAWN", duration: 296)
         let farDuration = NetEaseCandidate(id: 5, title: "キズナ", artist: "Aimer", album: "Y", duration: 200)
         let rated = NetEaseRanking.rank([unrelated, liveLong, farDuration, sameTitleOtherArtist, exact],
-                                        title: "キズナ", artist: "Aimer", duration: 296.3)
+                                        title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296.3)
         expect(rated.first?.id == 1, "best is exact match, got \(rated.first?.id ?? -1)")
-        expect(NetEaseRanking.isConfident(exact, title: "キズナ", artist: "Aimer", duration: 296.3), "exact confident")
-        expect(!NetEaseRanking.isConfident(unrelated, title: "キズナ", artist: "Aimer", duration: 296.3), "unrelated rejected")
-        expect(!NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 296.3), "artist+duration mismatch rejected")
-        expect(NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", duration: 250.5), "title+duration ok")
-        expect(NetEaseRanking.isConfident(liveLong, title: "キズナ", artist: "Aimer", duration: 296.3), "title+artist ok despite duration")
+        expect(NetEaseRanking.isConfident(exact, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296.3), "exact confident")
+        expect(!NetEaseRanking.isConfident(unrelated, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296.3), "unrelated rejected")
+        expect(!NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296.3), "artist mismatch rejected despite duration")
+        expect(!NetEaseRanking.isConfident(sameTitleOtherArtist, title: "キズナ", artist: "Aimer", album: "X", duration: 250.5), "title+album+duration without artist rejected")
+        expect(NetEaseRanking.isConfident(liveLong, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296.3), "title+artist ok despite duration")
+
+        // Artist priority beats an exact title from another artist.
+        let artistFirst = NetEaseRanking.rank([sameTitleOtherArtist, liveLong], title: "キズナ",
+                                              artist: "Aimer", album: "DAWN", duration: 296.3)
+        expect(artistFirst.first?.id == 3, "artist beats exact-title other artist")
+        // Album priority beats a title-only match for the same artist.
+        let albumMatch = NetEaseCandidate(id: 6, title: "別の曲", artist: "Aimer", album: "DAWN", duration: 120)
+        let titleOnly = NetEaseCandidate(id: 7, title: "キズナ", artist: "Aimer", album: "Other", duration: 120)
+        let albumFirst = NetEaseRanking.rank([titleOnly, albumMatch], title: "キズナ",
+                                             artist: "Aimer", album: "DAWN", duration: 120)
+        expect(albumFirst.first?.id == 6, "album beats title-only match")
+        // Single release suffix is ignored when comparing albums.
+        expect(NetEaseRanking.isConfident(exact, title: "キズナ", artist: "Aimer", album: "DAWN - Single", duration: 296.3),
+               "single suffix tolerated")
+        // Traditional/simplified titles compare equal.
+        let traditional = NetEaseCandidate(id: 8, title: "東京日和", artist: "古川本舗", album: ".CALLC.", duration: 0)
+        expect(NetEaseRanking.isConfident(traditional, title: "东京日和", artist: "古川本舗", album: "SOUP", duration: 0),
+               "traditional/simplified title match")
+        // A different title on the same album does not match by accident.
+        let alternateTitle = NetEaseCandidate(id: 9, title: "Another Title", artist: "古川本舗", album: "SOUP", duration: 272.8)
+        expect(!NetEaseRanking.isConfident(alternateTitle, title: "东京日和", artist: "古川本舗", album: "SOUP", duration: 272.8),
+               "different title on same album rejected")
+        // Featured-artist credits normalize to shared tokens.
+        let featuredLocal = "HoneyWorks feat.ちゅーたん(CV.早見沙織)"
+        let featuredNetEase = "HoneyWorks / 早見沙織"
+        let featured = NetEaseCandidate(id: 12, title: "可愛くてごめん", artist: featuredNetEase, album: "可愛くてごめん", duration: 219.9)
+        expect(NetEaseRanking.isConfident(featured, title: "可愛くてごめん", artist: featuredLocal,
+                                         album: "可愛くてごめん", duration: 219.2), "featured artist formatting matches")
+        expect(NetEaseRanking.suggestedQuery(title: "可愛くてごめん", artist: featuredLocal) == "可愛くてごめん HoneyWorks",
+               "suggested query uses primary artist")
+        expect(NetEaseRanking.searchQueries(title: "Song", artist: "A feat.B", album: "Album - Single") == ["Song A", "Song Album", "Song"],
+               "ordered fallback queries with single suffix stripped")
+        // Instrumental titles never match lyrics.
+        let instrumental = NetEaseCandidate(id: 13, title: "キズナ (Instrumental)", artist: "Aimer", album: "DAWN", duration: 296)
+        expect(NetEaseRanking.isInstrumental("Song (Instrumental)"), "instrumental detected")
+        expect(!NetEaseRanking.isConfident(instrumental, title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296), "instrumental candidate rejected")
+        expect(!NetEaseRanking.isConfident(exact, title: "キズナ (Instrumental)", artist: "Aimer", album: "DAWN", duration: 296), "instrumental track rejected")
+        expect(NetEaseRanking.rank([instrumental, exact], title: "キズナ", artist: "Aimer", album: "DAWN", duration: 296).map(\.id) == [1],
+               "instrumental filtered from ranking")
         // tie-break keeps input order
         let a = NetEaseCandidate(id: 10, title: "Same", artist: "A", album: "", duration: 100)
         let b = NetEaseCandidate(id: 11, title: "Same", artist: "A", album: "", duration: 100)
@@ -1924,19 +1963,23 @@ enum SelfTest {
         private let lock = NSLock()
         private var _searchCalls = 0
         private var _fetchCalls = 0
+        private var _queries: [String] = []
         var searchCalls: Int { lock.lock(); defer { lock.unlock() }; return _searchCalls }
         var fetchCalls: Int { lock.lock(); defer { lock.unlock() }; return _fetchCalls }
+        var queries: [String] { lock.lock(); defer { lock.unlock() }; return _queries }
         var results: [NetEaseCandidate] = []
+        var resultsByQuery: [String: [NetEaseCandidate]] = [:]
         var lyrics: [Int: String] = [:]
         var searchDelay: TimeInterval = 0
         var fetchDelay: TimeInterval = 0
 
         /// Keep NSLock calls in synchronous helpers: `lock()`/`unlock()` are
         /// marked noasync and warn (Swift 6: error) when called inside `async`.
-        private func recordSearch() -> (delay: TimeInterval, snapshot: [NetEaseCandidate]) {
+        private func recordSearch(query: String) -> (delay: TimeInterval, snapshot: [NetEaseCandidate]) {
             lock.lock(); defer { lock.unlock() }
             _searchCalls += 1
-            return (searchDelay, results)
+            _queries.append(query)
+            return (searchDelay, resultsByQuery[query] ?? results)
         }
 
         private func recordFetch(id: Int) -> (delay: TimeInterval, snapshot: String?) {
@@ -1946,7 +1989,7 @@ enum SelfTest {
         }
 
         func search(query: String, limit: Int) async throws -> [NetEaseCandidate] {
-            let (delay, snapshot) = recordSearch()
+            let (delay, snapshot) = recordSearch(query: query)
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             return snapshot
         }
@@ -1999,6 +2042,32 @@ enum SelfTest {
         expect(third.document?.lines.first?.text == "manual", "manual beats auto cache")
         let callsBefore = fake.searchCalls
         expect(callsBefore == 1, "manual load does not search")
+
+        // 首个查询无结果时按 歌手 → 专辑 → Title 回退。
+        let fallbackFake = FakeLyricClient()
+        let fallbackCandidate = NetEaseCandidate(id: 70, title: "Fallback Song", artist: "Artist", album: "Album", duration: 100)
+        fallbackFake.resultsByQuery = ["Fallback Song Album": [fallbackCandidate]]
+        fallbackFake.lyrics = [70: "[00:01.00]fallback"]
+        let fallbackController = LyricsController(cache: LyricsCache(directory: dir.appendingPathComponent("fallback")), client: fallbackFake)
+        var fallbackTrack = Track(title: "Fallback Song", artist: "Artist", albumArtist: "Artist", album: "Album", duration: 100)
+        fallbackTrack.lyrics = []
+        fallbackController.trackChanged(fallbackTrack)
+        wait(until: { fallbackController.status == .loaded }, timeout: 5)
+        expect(fallbackController.document?.lines.first?.text == "fallback", "fallback query loads lyric")
+        expect(fallbackFake.queries == ["Fallback Song Artist", "Fallback Song Album"],
+               "artist then album fallback queries, got \(fallbackFake.queries)")
+
+        // Instrumental 标题不自动匹配歌词，也不发搜索请求。
+        let instFake = FakeLyricClient()
+        instFake.results = [NetEaseCandidate(id: 80, title: "Inst Song", artist: "Artist", album: "Album", duration: 100)]
+        instFake.lyrics = [80: "[00:01.00]wrong"]
+        let instController = LyricsController(cache: LyricsCache(directory: dir.appendingPathComponent("inst")), client: instFake)
+        var instTrack = Track(title: "Inst Song (Instrumental)", artist: "Artist", albumArtist: "Artist", album: "Album", duration: 100)
+        instTrack.lyrics = []
+        instController.trackChanged(instTrack)
+        expect(instController.status == .empty, "instrumental track -> empty")
+        expect(instController.document == nil, "instrumental track -> no document")
+        expect(instFake.searchCalls == 0, "instrumental track skips network")
 
         // 快速切歌：慢请求的结果不得覆盖新曲目
         let slow = FakeLyricClient()
