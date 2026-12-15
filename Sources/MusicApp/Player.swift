@@ -80,6 +80,12 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         set { clock.progress = newValue }
     }
 
+    /// Real playhead even while the UI is frozen in the background: the audio
+    /// player (or the demo clock) keeps advancing without publishing `progress`.
+    var livePosition: TimeInterval {
+        player?.currentTime ?? simulatedClock
+    }
+
     /// 56 raw spectrum target values in 0...1, for the visualiser.
     var spectrum: [CGFloat] {
         get { bands.values }
@@ -271,7 +277,7 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             albumArtist: track.albumArtist,
             title: track.title,
             trackNumber: track.trackNumber,
-            position: overridePosition ?? progress,
+            position: overridePosition ?? livePosition,
             volume: volume,
             playMode: playMode.rawValue,
             savedAt: now
@@ -414,9 +420,9 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func tick() {
         guard isPlaying else { return }
-        // Pass the live playhead so persistence stays accurate in the background
-        // without publishing `progress` to SwiftUI observers.
-        persistPlayback(position: player?.currentTime)
+        // No explicit position: persistPlayback prefers the live playhead, so
+        // the snapshot stays accurate while the UI is frozen in the background.
+        persistPlayback()
 
         if let player {
             // Occluded/inactive: the audio player advances itself, so there is

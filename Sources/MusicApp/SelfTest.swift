@@ -2215,6 +2215,15 @@ enum SelfTest {
         wait(seconds: 0.3)
         expect(abs(player.clock.progress - frozen) < 0.001,
                "progress frozen while app inactive (got \(player.clock.progress) vs \(frozen))")
+        expect(player.livePosition > frozen + 0.1,
+               "live position advances while app inactive (got \(player.livePosition) vs \(frozen))")
+        player.persistPlayback(force: true)
+        if let snapshot = PlaybackMemory.load() {
+            expect(abs(snapshot.position - player.livePosition) < 0.2,
+                   "forced persist uses live position (\(snapshot.position) vs \(player.livePosition))")
+        } else {
+            expect(false, "snapshot missing after forced persist")
+        }
 
         player.setAppActive(true)
         expect(player.bands.isAppActive, "bands flagged active")
