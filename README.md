@@ -21,7 +21,7 @@
 | 显示 | 配色跟随封面、背景模糊与透明度滑块（各层表面半透明，背后是那张模糊封面）、歌词字号滑块（8–20pt）、真实频谱 |
 | 歌词 | 同名 `.lrc` → 内嵌标签 → 网易云在线自动获取并缓存；逐行高亮、自动居中滚动、点击行跳转进度；菜单「歌词 → 搜索歌词…」（`⇧⌘L`）手动换词（手选优先并持久化） |
 | 交互 | 星级评分、勾选、右键菜单、拖放窗口、空格播放/暂停、系统媒体键（F7/F8/F9）与 Control Center、菜单项（`⌘O` / `⌘R` / `⌘→` / `⇧⌘M`） |
-| 工程 | 43 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
+| 工程 | 44 项无窗口自检（`--self-test`）、资源包定位自检（`--resource-check`）、离屏渲染（`--render-ui` 等）、打包脚本与 DMG |
 
 ## 还没做的
 
@@ -80,7 +80,7 @@ open build/音乐.app
 - **播放**：AVAudioPlayer 播放真实文件，示例曲目用模拟时钟；支持进度拖动、音量拖动、随机、循环（off / all / one）。
 - **播放历史 / 最常播放**：按播放次数自动排序，`notePlay` 在开始播放时累计。
 - **评分与勾选**：右侧面板点星修改评分，表格状态列可勾选曲目。
-- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 43 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
+- **无窗口自检**：`--self-test` 一次跑完扫描、封面、播放、暂停等 44 项检查（`UserDefaults` 也沙箱化：`PlaybackMemory.store` / `LibraryStore(defaults:)` / `PlayerEngine(defaults:)` 全部指向一次性的 suite，第 28 项 `userdata` 断言跑完前后用户域**一个键都没变**（续播快照 / 音量 / 播放模式 / 导入文件夹路径）——之前用真实播放器跑 `stop()` 会把续播快照换成示例曲目；`--render-ui` / `--render-transport` 这类会 play + seek 的渲染工具同样走一次性 suite；第 27 项 `scratch` 钉住 `--autoplay` / `--scratch-session` 必须启用它，所以 `tools/shot.sh` 照常启动 App 也不会改你的续播点），终端里给出 PASS / FAIL；可以带一个文件夹参数（`--self-test /path/to/music`），默认用 `~/Music/Plex`，**该目录不存在时自动写一批 6 秒的合成 WAV 当测试夹具**，所以换台机器也能跑满。
 - **原生窗口外框**：用系统红绿灯、`Picker(.segmented)` 视图切换、标准下拉菜单与 SF Symbols 工具栏按钮，窗口标题栏透明、内容延伸到顶部；**拖动窗口只在顶栏中间那块空白处**（见下）。
 - **自绘矢量图标（仅底部播放控制）**：上一首 / 播放 / 下一首 / 停止 / 播放模式仍用 SwiftUI `Canvas` 按参考图手写路径绘制（`Views/SkinIcons.swift`，约 170 行），线宽随缩放保持恒定，配合参考图里 32pt 圆环、3px 轨道的规格。
 
@@ -205,9 +205,11 @@ open build/音乐.app
 
 右下角的 **LED 频谱是真正对音频做分析得到的**，不是装饰动画：
 
-- 每秒 30 次，从**当前播放位置**读 2048 个采样（同一个文件、同一帧），加 Hann 窗后用 vDSP 做实数 FFT。
+- 每秒约 30 次，从**当前播放位置**读 2048 个采样（同一个文件、同一帧），加 Hann 窗后用 vDSP 做实数 FFT。
 - 1024 个频点按**对数**折叠成 56 个频段（40 Hz – 16 kHz，与音乐的听感刻度一致，不是线性均分）。
-- 每个频段取峰值转 dB，映射到 0…1（-72 dB 为底、-20 dB 为顶，另加 8 dB 高频倾斜补偿），再做「快攻慢放」平滑 —— 和硬件电平表的观感一致。
+- 每个频段取峰值转 dB，映射到 0…1（-72 dB 为底、-20 dB 为顶，另加 8 dB 高频倾斜补偿）。
+- 分析只产出原始目标；显示层用 `TimelineView(.animation)` 跟随屏幕刷新（约 60 fps），每帧按 `dt` 做时间型「快攻慢放」（attack 0.018s、release 0.24s）与峰值弹道（保持 0.7s 后加速下落），再按行批量绘制 LED 小格。
+- 暂停或窗口被遮挡时显示循环停止刷新，静置不空转。
 - 56 根柱子按格子的绝对高度着色（teal → 绿 → 黄绿 → 琥珀），柱顶保留峰值小格。
 - 内置示例库没有音频文件，所以示例曲目下频谱**保持静止**，不再拿一条假曲线糊弄。真实曲目才会动。
 - 自检里用 440 Hz 与 6 kHz 正弦验证落点：440 Hz → 第 22 频段（444 Hz），6 kHz → 第 46 频段（5.8 kHz），静音输入全部归零。
@@ -215,7 +217,7 @@ open build/音乐.app
 
 ![相隔 0.4 秒的两帧频谱](Assets/spectrum-live.png)
 
-性能：分析跑在串行后台队列上、每秒 20 次，进度与电平分别放在独立的 `ObservableObject`（`ProgressClock` / `SpectrumBands` / `PlaybackCursor`）里，只有播放条和频谱条订阅高频更新；实测播放 256 kbps m4a 时整进程 CPU ≈14%（早前把它挂在 `PlayerEngine` 的 `@Published` 上、整窗 30 Hz 重绘时是 52.8%），静置为 0%。
+性能：分析跑在串行后台队列上、每秒约 30 次，只把原始目标写入主线程；进度与频谱状态分别放在独立的 `ObservableObject`（`ProgressClock` / `SpectrumBands` / `PlaybackCursor`）里，频谱的 60 fps 刷新只发生在 `SpectrumView` 内部的 `TimelineView`，暂停/遮挡时停止；静置为 0%。
 
 ## 多碟专辑：音轨号与顺序
 
@@ -379,7 +381,7 @@ sample $(pgrep -f "MacOS/Music") 4               # 4 秒采样，看 Main Thread
 四件事：
 
 1. **`TransportBar` 不再观察 `clock`。** 原来它的 `body` 读 `player.elapsedText` / `progressFraction`，于是每一次 tick 都把整条底栏（按钮、播放模式菜单、带阴影的音量滑块）重建一遍。现在时间文本 + 进度条拆成 `TransportProgress` 单独重绘，只碰那两个视图。
-2. **频谱 20 → 12 Hz。** 20 Hz 实测多花 ~5%，12 Hz 约 2%，再降到 8 Hz 没有可测收益——LED 表就这么点像素，12 是视觉不变的临界点。
+2. **频谱分析 30 Hz + 显示 60 fps。** 早期把分析降到 12 Hz 只是缓解主线程重绘；当前版本分析保持约 30 Hz 原始目标、显示端用 60 fps 时间型弹道平滑，并把每帧上千次逐格绘制改成按行批量 `Path` 填充。
 3. **分析器块读取。** 原来每一帧都 `file.framePosition = playhead` 再读 2048 帧，AAC 每次 seek 都要重新解包。现在一次解码半秒（`AVAudioPCMBuffer` 复用），约 6 帧请求共用一块，只有跳转（拖进度/切歌/反向跳）才重新填窗。解码开销降约一个数量级，也和播放解码器争得少了。自检里有一条守着它：`spectrum block reuse — bands=[22,22,…] stable=true`（同一 440Hz 音调在各偏移处、包括一次反向跳转，都落在同一个 band）。
 4. **窗口被遮挡 / App 隐藏时不再重画。** `PlayerEngine.uiIsVisible` 由 `NSWindow.didChangeOcclusionStateNotification` 驱动；隐藏时 `tick` 仍然持久化播放位置，但跳过进度/频谱发布与 FFT。后台听歌就是这样用的。
 
