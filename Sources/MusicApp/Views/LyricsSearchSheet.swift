@@ -50,7 +50,7 @@ struct LyricsSearchSheet: View {
             // Prefill from the current track and run the search once, so opening
             // the sheet already shows ranked candidates.
             guard let track else { return }
-            query = [track.title, track.artist].filter { !$0.isEmpty }.joined(separator: " ")
+            query = NetEaseRanking.suggestedQuery(title: track.title, artist: track.artist)
             hasSearched = true
             queryFocused = true
             await lyrics.search(query: query)
