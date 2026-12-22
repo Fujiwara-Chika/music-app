@@ -11,7 +11,13 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// Sequential → list loop → single loop → shuffle. Kept in UserDefaults so
     /// the app comes back the way it was left.
     @Published var playMode: PlayMode = .sequential {
-        didSet { defaults.set(playMode.rawValue, forKey: PlayMode.storageKey) }
+        didSet {
+            defaults.set(playMode.rawValue, forKey: PlayMode.storageKey)
+            if oldValue != playMode {
+                shuffleBack.removeAll()
+                shuffleForward.removeAll()
+            }
+        }
     }
     /// Volume has its own key (not the session snapshot) so it survives switching
     /// tracks. 100% is the default: the reference player ships at unity gain.
@@ -155,6 +161,11 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private var player: AVAudioPlayer?
     private var queue: [Track] = []
+    /// Shuffle jump history: IDs played before the current track, and IDs we
+    /// backed out of with `previous()`. Without this, previous in shuffle just
+    /// picked another random track instead of the one just heard.
+    private var shuffleBack: [UUID] = []
+    private var shuffleForward: [UUID] = []
     private var timer: Timer?
     private var spectrumTimer: Timer?
     private var simulatedClock: TimeInterval = 0
@@ -178,6 +189,8 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func play(_ track: Track, in tracks: [Track]) {
         if queue.map(\.id) != tracks.map(\.id) {
             queue = tracks
+            shuffleBack.removeAll()
+            shuffleForward.removeAll()
         }
         start(track)
     }
@@ -242,6 +255,13 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             start(current)
         case .shuffle:
             guard let idx = queue.firstIndex(where: { $0.id == current.id }) else { return }
+            pushShuffleBack(current.id)
+            while let id = shuffleForward.popLast() {
+                if let next = queue.first(where: { $0.id == id }) {
+                    start(next)
+                    return
+                }
+            }
             start(queue[randomIndex(excluding: idx)])
         case .repeatAll:
             guard let idx = queue.firstIndex(where: { $0.id == current.id }) else { return }
@@ -265,9 +285,18 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         guard let idx = queue.firstIndex(where: { $0.id == current.id }) else { return }
-        if playMode == .shuffle, queue.count > 1 {
-            start(queue[randomIndex(excluding: idx)])
-            return
+        if playMode == .shuffle {
+            while let id = shuffleBack.popLast() {
+                if let previous = queue.first(where: { $0.id == id }) {
+                    shuffleForward.append(current.id)
+                    start(previous)
+                    return
+                }
+            }
+            if queue.count > 1 {
+                start(queue[randomIndex(excluding: idx)])
+                return
+            }
         }
         start(queue[(idx - 1 + queue.count) % queue.count])
     }
@@ -392,6 +421,11 @@ final class PlayerEngine: NSObject, ObservableObject, AVAudioPlayerDelegate {
         isPlaying = true
         startTimer()
         onTrackStarted?(track)
+    }
+
+    private func pushShuffleBack(_ id: UUID) {
+        shuffleBack.append(id)
+        if shuffleBack.count > 500 { shuffleBack.removeFirst(shuffleBack.count - 500) }
     }
 
     private func randomIndex(excluding idx: Int) -> Int {
