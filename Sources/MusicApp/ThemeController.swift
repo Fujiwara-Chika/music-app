@@ -8,6 +8,9 @@ final class ThemeController: ObservableObject {
     @Published private(set) var palette: Palette = .reference
 
     private var cache: [String: Palette] = [:]
+    /// Identity of the image each cached palette was derived from, so replacing
+    /// an album's cover (rescan) re-derives instead of serving the old colours.
+    private var sources: [String: ObjectIdentifier] = [:]
     private var currentKey: String?
 
     /// `key` identifies the album; passing an artwork-less key falls back to the
@@ -26,11 +29,13 @@ final class ThemeController: ObservableObject {
         // of the session, even after the artwork arrives.
         if let artwork {
             let derived: Palette
-            if let cached = cache[albumKey] {
+            let identity = ObjectIdentifier(artwork)
+            if let cached = cache[albumKey], sources[albumKey] == identity {
                 derived = cached
             } else {
                 derived = Palette.derive(from: artwork)
                 cache[albumKey] = derived
+                sources[albumKey] = identity
             }
             if derived != palette { palette = derived }
             return

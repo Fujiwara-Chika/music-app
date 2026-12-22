@@ -61,5 +61,12 @@ final class ArtworkTicker: ObservableObject {
         perAlbum[key, default: 0] &+= 1
     }
 
+    /// One publication for a batch of replaced covers (a rescan). Views refresh
+    /// once instead of re-rendering per album.
+    func bump(albums keys: some Sequence<String>) {
+        revision &+= 1
+        for key in keys { perAlbum[key, default: 0] &+= 1 }
+    }
+
     func revision(for key: String) -> Int { perAlbum[key] ?? 0 }
 }

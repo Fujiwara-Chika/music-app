@@ -8,7 +8,7 @@ macOS 极简音乐播放器，UI 参考 foobar2000 + foobox 皮肤。纯 SwiftUI
 ## 功能
 
 - **资料库**：`⌘O` 导入文件夹，递归扫描并读取标签与内嵌封面；扫描结果和封面落盘缓存，按 mtime + 文件大小增量重扫（5,806 首实测首次 4.2 秒，`⌘R` 0.3 秒）。
-- **浏览**：播放列表 / 艺术家 / 专辑 / 流派 / 心情 / 播放统计视图；过滤框实时筛选；列头三态排序；主表格用 AppKit `NSTableView` 复用单元格。
+- **浏览**：播放列表 / 艺术家 / 专辑 / 流派 / 心情 / 播放统计视图；过滤框实时筛选（忽略大小写与变音符，支持简体/繁体、拼音全拼与首字母、日文平假名与罗马音；单个 CJK 字或 1–2 个拉丁字母仍走普通子串）；列头三态排序；主表格用 AppKit `NSTableView` 复用单元格。
 - **排序**：默认按 专辑艺术家 → 年代降序（未知年份排最后）→ 专辑名，专辑内按 Disc → Track；点 `#` 列摊平同一顺序。切歌时选中行跟随正在播放，并按「跟随播放滚动」开关滚动到它。
 - **播放**：播放/暂停、上一首/下一首、停止、拖动进度、顺序/列表循环/单曲循环/随机；退出恢复曲目与播放位置；音量与播放模式持久化。
 - **播放列表**：新建/删除、右键添加曲目、表格过滤到列表；支持星级评分与勾选。
@@ -49,7 +49,7 @@ open build/Nocturne.app
 ## 开发与验证
 
 ```bash
-./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]   # 47 项无窗口自检
+./build/Nocturne.app/Contents/MacOS/Music --self-test [音乐文件夹]   # 49 项无窗口自检
 ./build/Nocturne.app/Contents/MacOS/Music --resource-check
 ./build/Nocturne.app/Contents/MacOS/Music --render-ui /tmp/ui.png
 ./build/Nocturne.app/Contents/MacOS/Music --render-transport /tmp/transport.png 2

@@ -145,7 +145,7 @@ struct RootView: View {
     /// row's cover finished decoding.
     private var backdropKey: String {
         let album = (player.currentTrack ?? store.selectedTrack)?.albumKey ?? ""
-        return album + (appearance.usesArtworkBackdrop ? "#on" : "#off")
+        return album + "#\(store.artworkEpoch)" + (appearance.usesArtworkBackdrop ? "#on" : "#off")
     }
 
     /// Restoring runs once, as soon as the library has tracks to match against.
@@ -304,6 +304,7 @@ struct RootView: View {
             restoreSessionIfPossible()
             adoptCurrentPalette()
         }
+        .onChange(of: store.artworkEpoch) { _, _ in adoptCurrentPalette() }
         .onChange(of: player.currentTrack?.id) { _, _ in adoptCurrentPalette() }
         .onChange(of: displayedTrack?.id) { _, _ in lyrics.trackChanged(displayedTrack) }
         .onChange(of: theme.palette.token) { _, _ in
