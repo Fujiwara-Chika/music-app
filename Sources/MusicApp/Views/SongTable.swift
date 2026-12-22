@@ -452,7 +452,7 @@ struct SongTableAlbumRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: SongTableAlbumRow.height)
-        .task(id: group.albumKey) {
+        .task(id: "\(group.albumKey)#\(store.artworkEpoch)") {
             // Drop the previous album's bitmap first: AppKit recycles this host
             // view for a different album, and the state would otherwise show the
             // old cover until the new one finishes decoding.

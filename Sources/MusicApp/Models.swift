@@ -38,6 +38,12 @@ struct Track: Identifiable, Hashable, Codable {
     /// matches, so the library is analysed once.
     var mood: MoodFeatures? = nil
 
+    /// Precomputed fields for the filter box: folded original text, simplified
+    /// Chinese, pinyin/initials and kana variants (see `SearchKey`). Optional so
+    /// snapshots written before the field existed still decode; a background
+    /// pass fills it without reading the files again.
+    var searchKey: String? = nil
+
     // Technical description, shown as "AAC | LC | 258K | 1次"
     var codec: String = "AAC"
     var bitrate: Int = 256

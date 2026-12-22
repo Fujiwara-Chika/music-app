@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 
 /// The result of one folder scan, persisted so the app can open instantly
 /// instead of walking the disk every launch (5,800 files ≈ 13s).
@@ -235,17 +236,45 @@ final class SnapshotWriter {
     /// 1024 — sharp on a 2× display without a 250 MB cache for 1,000 albums.
     static let maxArtworkSide: CGFloat = 768
 
-    /// Longest side of the cover already on disk. Reads only the file header —
-    /// `NSImage` decodes lazily, so this is cheap enough for the upgrade pass.
+    /// Longest side of the cover already on disk, in real pixels. Reads only the
+    /// file header. Pixel dimensions matter: a 700px JPEG tagged 150 DPI is a
+    /// 336pt `NSImage`, and comparing points used to make the cache look fine.
     func artworkPixelSide(for albumKey: String) -> Int? {
-        guard let image = NSImage(contentsOf: artworkURL(for: albumKey)) else { return nil }
-        return Int(max(image.size.width, image.size.height).rounded())
+        let url = artworkURL(for: albumKey)
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+           let width = props[kCGImagePropertyPixelWidth] as? Int,
+           let height = props[kCGImagePropertyPixelHeight] as? Int {
+            return max(width, height)
+        }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        let size = Self.pixelSize(of: image)
+        return Int(max(size.width, size.height).rounded())
+    }
+
+    /// Real pixel dimensions, ignoring the image's DPI metadata (`NSImage.size`
+    /// is in points and shrinks accordingly).
+    static func pixelSize(of image: NSImage) -> CGSize {
+        var rect = CGRect(origin: .zero, size: image.size)
+        if let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+           cg.width > 0, cg.height > 0 {
+            return CGSize(width: cg.width, height: cg.height)
+        }
+        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            return CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+        }
+        return image.size
+    }
+
+    static func pixelSide(of image: NSImage) -> CGFloat {
+        let size = pixelSize(of: image)
+        return max(size.width, size.height)
     }
 
     /// Encodes one cover for the on-disk cache.
     static func jpegData(from image: NSImage) -> Data? {
         let maxSide = maxArtworkSide
-        let size = image.size
+        let size = pixelSize(of: image)
         guard size.width > 0, size.height > 0 else { return nil }
         let scale = min(1, maxSide / max(size.width, size.height))
         let target = NSSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
@@ -262,7 +291,7 @@ final class SnapshotWriter {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         image.draw(in: NSRect(origin: .zero, size: target),
-                   from: NSRect(origin: .zero, size: size),
+                   from: NSRect(origin: .zero, size: image.size),
                    operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.90])

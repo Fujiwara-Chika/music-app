@@ -4,6 +4,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 import MetalKit
+import ImageIO
 
 /// Headless smoke test: `Nocturne --self-test [folder]`
 ///
@@ -25,7 +26,8 @@ enum SelfTest {
     private static var playerDefaults: UserDefaults = .standard
 
     private static func makeStore(cacheOnly: Bool = false) -> LibraryStore {
-        LibraryStore(autoLoad: false, cacheOnly: cacheOnly, analysesMood: false, cache: scratchCache,
+        LibraryStore(autoLoad: false, cacheOnly: cacheOnly, analysesMood: false,
+                     indexesSearchKeys: false, cache: scratchCache,
                      defaults: playerDefaults)
     }
 
@@ -144,10 +146,12 @@ enum SelfTest {
         let okSpectrumBlock = checkSpectrumBlockReuse()
         let okRestore = checkPlaybackMemory()
         let okDerived = checkDerivedCache(store)
+        let okSearchKeys = checkSearchKeys(store)
         let okReveal = checkRevealRequests(store)
         let okDiscLabels = checkDiscLabels()
         let okRescan = checkRescanKeepsStats()
         let okIncremental = checkIncrementalScan()
+        let okArtworkRefresh = checkArtworkRefresh()
         let okColumns = checkColumnLayout()
         let okUpgrade = checkSnapshotUpgrade(store)
         let okUpgradeScan = checkSnapshotUpgradeEndToEnd()
@@ -195,12 +199,12 @@ enum SelfTest {
         let okUserData = sameSnapshot && sameVolume && sameMode && sameFolder
 
         let ok = okPlayback && okPause && okOrder && okSort && okCache && okGroups
-            && okModes && okPalette && okRestore && okSpectrum && okSpectrumBlock && okDerived && okRescan && okReveal && okDiscLabels
-            && okIncremental && okUpgrade && okUpgradeScan && okMood
+            && okModes && okPalette && okRestore && okSpectrum && okSpectrumBlock && okDerived && okSearchKeys && okRescan && okReveal && okDiscLabels
+            && okIncremental && okArtworkRefresh && okUpgrade && okUpgradeScan && okMood
             && okPlaylists && okRowIDs && okPaletteAsync && okPlaylistRoundTrip && okEmptyScan
             && okOrdering && okColumns && okStableIDs && okMedia && okNotify && okNotifySchedule && okScroll && okOpacityToken && okScratch && okUserData
             && okLyricsParse && okLyricsIndex && okLyricsNetEase && okLyricsRanking && okLyricsCache && okLyricsSidecar && okLyricsController && okLyricsFont && okPlayingSelection && okSpectrumPhysics && okBackgroundPause && okSpectrumToggle && okSpectrumFPS
-        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause), spectrumtoggle=\(okSpectrumToggle), spectrumfps=\(okSpectrumFPS))")
+        print("selftest: \(ok ? "PASS" : "FAIL") (playback=\(okPlayback), pause=\(okPause), order=\(okOrder), sort=\(okSort), cache=\(okCache), groups=\(okGroups), modes=\(okModes), palette=\(okPalette), restore=\(okRestore), spectrum=\(okSpectrum), spectrumbblock=\(okSpectrumBlock), derived=\(okDerived), searchkeys=\(okSearchKeys), rescan=\(okRescan), playlists=\(okPlaylists), rowids=\(okRowIDs), palettelate=\(okPaletteAsync), playlistio=\(okPlaylistRoundTrip), emptyscan=\(okEmptyScan), stableids=\(okStableIDs), ordering=\(okOrdering), incremental=\(okIncremental), artworkrefresh=\(okArtworkRefresh), columns=\(okColumns), upgrade=\(okUpgrade), upgradescan=\(okUpgradeScan), mood=\(okMood), reveal=\(okReveal), disclabels=\(okDiscLabels), media=\(okMedia), notify=\(okNotify), schedulenotify=\(okNotifySchedule), scroll=\(okScroll), opacitytoken=\(okOpacityToken), scratch=\(okScratch), userdata=\(okUserData), lyricsparse=\(okLyricsParse), lyricsindex=\(okLyricsIndex), lyricsnetease=\(okLyricsNetEase), lyricsranking=\(okLyricsRanking), lyricscache=\(okLyricsCache), lyricssidecar=\(okLyricsSidecar), lyricscontroller=\(okLyricsController), lyricsfont=\(okLyricsFont), playingselection=\(okPlayingSelection), spectrumphysics=\(okSpectrumPhysics), backgroundpause=\(okBackgroundPause), spectrumtoggle=\(okSpectrumToggle), spectrumfps=\(okSpectrumFPS))")
         exit(ok ? 0 : 1)
     }
 
@@ -489,6 +493,148 @@ enum SelfTest {
               + "second=\(secondRun), after-touch=\(thirdRun), tracks=\(store.tracks.count), "
               + "titles-intact=\(titlesAfter == titlesBefore)")
         return parsedOnce && reusedAll && onlyTouched
+    }
+
+    /// Rescanning an album whose embedded cover changed must replace the cached
+    /// cover (not keep the old file) and notify the UI. Mixed covers within one
+    /// album must resolve to the sharpest one instead of whichever worker
+    /// happened to finish last.
+    private static func checkArtworkRefresh() -> Bool {
+        var outcome = false
+        var done = false
+        Task { @MainActor in
+            outcome = await artworkRefreshScenario()
+            done = true
+        }
+        wait(until: { done }, timeout: 90)
+        return outcome
+    }
+
+    private static func artworkRefreshScenario() async -> Bool {
+        let fm = FileManager.default
+        let root = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-artwork-\(UUID().uuidString)", isDirectory: true)
+        let music = root.appendingPathComponent("music", isDirectory: true)
+        let album = music.appendingPathComponent("Album", isDirectory: true)
+        let cacheDir = root.appendingPathComponent("cache", isDirectory: true)
+        try? fm.createDirectory(at: album, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let a = album.appendingPathComponent("01 - Alpha.m4a")
+        let b = album.appendingPathComponent("02 - Bravo.m4a")
+        guard await writeCoveredM4A(to: a, side: 128, red: 0.8, green: 0.1, blue: 0.1),
+              await writeCoveredM4A(to: b, side: 64, red: 0.1, green: 0.2, blue: 0.8) else {
+            print("selftest: artwork refresh — FAIL could not write m4a fixtures")
+            return false
+        }
+
+        let cache = SnapshotWriter(directory: cacheDir)
+        let store = LibraryStore(autoLoad: false, analysesMood: false, indexesSearchKeys: false,
+                                 cache: cache, defaults: playerDefaults)
+        await store.scan(folder: music)
+        cache.drainArtwork()
+        guard let key = store.tracks.first?.albumKey, store.tracks.count == 2,
+              store.tracks.allSatisfy({ $0.albumKey == key }) else {
+            print("selftest: artwork refresh — FAIL scan produced \(store.tracks.count) tracks")
+            return false
+        }
+        let initial = Int((store.artworkNow(for: key).map { SnapshotWriter.pixelSide(of: $0) } ?? 0).rounded())
+        let initialDisk = cache.artworkPixelSide(for: key) ?? 0
+        _ = await store.thumbnailAsync(for: key, maxPixel: 124)
+        let revisionBefore = store.artworkTicker.revision(for: key)
+
+        // Replace one song's cover with a larger one, as unifying the album art
+        // does: the file fingerprint changes and the rescan reads the new cover.
+        guard await writeCoveredM4A(to: a, side: 512, red: 0.1, green: 0.7, blue: 0.2) else {
+            print("selftest: artwork refresh — FAIL could not rewrite fixture")
+            return false
+        }
+        await store.scan(folder: music)
+        cache.drainArtwork()
+
+        let thumbCleared = store.cachedThumbnail(for: key, maxPixel: 124) == nil
+        let fresh = store.artworkNow(for: key)
+        let freshSide = Int((fresh.map { SnapshotWriter.pixelSide(of: $0) } ?? 0).rounded())
+        let freshDisk = cache.artworkPixelSide(for: key) ?? 0
+        let revisionAfter = store.artworkTicker.revision(for: key)
+        let ticked = revisionAfter > revisionBefore
+        let sharpestInitial = initial == 128 && initialDisk == 128
+        let replaced = freshSide == 512 && freshDisk == 512
+        print("selftest: artwork refresh — initial=\(initial)/disk=\(initialDisk), "
+              + "after=\(freshSide)/disk=\(freshDisk), tick=\(revisionBefore)→\(revisionAfter), "
+              + "thumb-invalidated=\(thumbCleared)")
+
+        // Simulate a low-res cover cached by an older build: the one-shot
+        // upgrade pass must replace it with the sharpest cover in the album.
+        if let small = solidImage(red: 0.5, green: 0.5, blue: 0.5, size: 64) {
+            cache.writeArtwork(small, for: key)
+            cache.drainArtwork()
+        }
+        let reloaded = LibraryStore(autoLoad: false, analysesMood: false, indexesSearchKeys: false,
+                                    cache: cache, defaults: playerDefaults)
+        if let snapshot = cache.load() { reloaded.adoptSnapshotForTesting(snapshot) }
+        let upgradeTick = reloaded.artworkTicker.revision(for: key)
+        reloaded.startArtworkUpgradePass()
+        let deadline = Date().addingTimeInterval(10)
+        while (cache.artworkPixelSide(for: key) ?? 0) < 512 && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        let upgradedDisk = cache.artworkPixelSide(for: key) ?? 0
+        let upgradedMemory = Int((reloaded.artworkNow(for: key).map {
+            SnapshotWriter.pixelSide(of: $0)
+        } ?? 0).rounded())
+        let upgradedTick = reloaded.artworkTicker.revision(for: key) > upgradeTick
+        print("selftest: artwork upgrade pass — disk=\(upgradedDisk), memory=\(upgradedMemory), tick=\(upgradedTick)")
+        return sharpestInitial && replaced && ticked && thumbCleared
+            && upgradedDisk == 512 && upgradedMemory == 512 && upgradedTick
+    }
+
+    /// Writes a short AAC file with a solid-colour embedded cover of `side` px.
+    private static func writeCoveredM4A(to url: URL, side: Int,
+                                        red: CGFloat, green: CGFloat, blue: CGFloat) async -> Bool {
+        let fm = FileManager.default
+        let wav = url.deletingLastPathComponent()
+            .appendingPathComponent("tmp-\(UUID().uuidString).wav")
+        // 150 DPI like many embedded covers: a 128px JPEG becomes a ~61pt
+        // NSImage, which used to be cached at 61px and look blurry forever.
+        guard let image = solidImage(red: red, green: green, blue: blue, size: CGFloat(side)),
+              var rect = Optional(CGRect(origin: .zero, size: image.size)),
+              let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+              let mutable = CFDataCreateMutable(nil, 0),
+              let destination = CGImageDestinationCreateWithData(
+                mutable, "public.jpeg" as CFString, 1, nil) else { return false }
+        let properties: [CFString: Any] = [
+            kCGImagePropertyDPIWidth: 150,
+            kCGImagePropertyDPIHeight: 150,
+            kCGImageDestinationLossyCompressionQuality: 0.9
+        ]
+        CGImageDestinationAddImage(destination, cg, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else { return false }
+        let jpeg = mutable as Data
+        guard makeTestAudio(in: wav.deletingLastPathComponent(),
+                            name: wav.lastPathComponent, seconds: 1) != nil else { return false }
+        defer { try? fm.removeItem(at: wav) }
+        try? fm.removeItem(at: url)
+        let asset = AVURLAsset(url: wav)
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A)
+        else { return false }
+        exporter.outputURL = url
+        exporter.outputFileType = .m4a
+        let item = AVMutableMetadataItem()
+        item.identifier = .iTunesMetadataCoverArt
+        item.value = jpeg as NSData
+        item.dataType = kCMMetadataBaseDataType_JPEG as String
+        exporter.metadata = [item]
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            exporter.exportAsynchronously { continuation.resume() }
+        }
+        guard exporter.status == .completed else { return false }
+        // Keep the rescan's fingerprint deterministic even when both writes land
+        // inside the same filesystem timestamp tick.
+        let touched = Date().addingTimeInterval(Double.random(in: 10...3600))
+        try? fm.setAttributes([.modificationDate: touched], ofItemAtPath: url.path)
+        return true
     }
 
     /// A snapshot written by an older build must still load: every field added
@@ -893,7 +1039,8 @@ enum SelfTest {
         let defaults = playerDefaults
         defaults.set(music.path, forKey: LibraryStore.folderKey)
 
-        let store = LibraryStore(autoLoad: true, analysesMood: false, cache: SnapshotWriter(directory: cacheDir),
+        let store = LibraryStore(autoLoad: true, analysesMood: false, indexesSearchKeys: false,
+                                 cache: SnapshotWriter(directory: cacheDir),
                                  defaults: defaults)
         let deadline = Date().addingTimeInterval(30)
         while store.tracks.count < 3 && Date() < deadline {
@@ -1199,6 +1346,92 @@ enum SelfTest {
                      unchanged ? "true" : "false", untouched ? "true" : "false",
                      rebuiltOnce ? "true" : "false", fullMs, emptyMs, store.tracks.count))
         return unchanged && untouched && rebuiltOnce
+    }
+
+    /// The filter's precomputed search keys: every scanned track must carry one,
+    /// simplified/pinyin/kana queries must find the row, and a snapshot written
+    /// before the field existed must still decode and be filled without files.
+    private static func checkSearchKeys(_ store: LibraryStore) -> Bool {
+        var ok = true
+        func expect(_ condition: Bool, _ label: String) {
+            if !condition { ok = false; print("selftest: search-keys FAIL \(label)") }
+        }
+
+        let missing = store.tracks.filter { $0.searchKey == nil }.count
+        expect(missing == 0, "scanned tracks without a key: \(missing)")
+
+        let cjk = SearchKey.build(title: "晴天", artist: "周杰倫", albumArtist: "周杰倫",
+                                  album: "葉惠美", genre: "Pop")
+        expect(cjk.contains("周杰伦"), "traditional folds to simplified")
+        expect(cjk.contains("zhoujielun") && cjk.contains("zjl"), "pinyin and initials")
+        expect(cjk.contains("qingtian"), "title pinyin")
+        let kana = SearchKey.build(title: "アイドル", artist: "YOASOBI", albumArtist: "YOASOBI",
+                                   album: "アイドル", genre: "J-Pop")
+        expect(kana.contains("あいどる") && kana.contains("aidoru"), "kana and romaji")
+        let latin = SearchKey.build(title: "Björk", artist: "Björk", albumArtist: "Björk",
+                                    album: "Homogenic", genre: "Electronic")
+        expect(latin.contains("bjork"), "diacritics folded")
+        expect(SearchKey.usesIndex("zjl") && SearchKey.usesIndex("周杰伦")
+               && !SearchKey.usesIndex("a"), "short query falls back")
+
+        // Live filter through the derived rows.
+        var a = Track(title: "晴天", artist: "周杰倫", albumArtist: "周杰倫", album: "葉惠美")
+        var b = Track(title: "アイドル", artist: "YOASOBI", albumArtist: "YOASOBI", album: "アイドル")
+        var c = Track(title: "Björk", artist: "Björk", albumArtist: "Björk", album: "Homogenic")
+        a.searchKey = a.makeSearchKey()
+        b.searchKey = b.makeSearchKey()
+        c.searchKey = c.makeSearchKey()
+        let filterStore = makeStore()
+        filterStore.replaceTracksForTesting([a, b, c])
+        func titles(_ query: String) -> [String] {
+            filterStore.filterText = query
+            return filterStore.filteredTracks.map(\.title)
+        }
+        expect(titles("zjl") == ["晴天"], "initials query")
+        expect(titles("zhoujielun") == ["晴天"], "pinyin query")
+        expect(titles("周杰倫") == ["晴天"], "traditional query")
+        expect(titles("aidoru") == ["アイドル"], "romaji query")
+        expect(titles("あいどる") == ["アイドル"], "hiragana query")
+        expect(titles("bjork") == ["Björk"], "diacritic query")
+        expect(titles("zzzz").isEmpty, "unmatched query")
+        filterStore.filterText = ""
+
+        // A pre-key snapshot still decodes; the pass fills the keys without
+        // touching files. `makeStore` disables the automatic trigger, so the test
+        // drives the pass itself and waits deterministically.
+        var legacy = Track(title: "晴天", artist: "周杰倫", albumArtist: "周杰倫", album: "葉惠美")
+        legacy.searchKey = nil
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("music-selftest-search-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writer = SnapshotWriter(directory: dir)
+        writer.flush(LibrarySnapshot(folderPath: "/tmp/legacy", savedAt: Date(), tracks: [legacy]))
+        guard let loaded = writer.load()?.tracks.first else {
+            print("selftest: search-keys FAIL pre-key snapshot was rejected")
+            return false
+        }
+        expect(loaded.searchKey == nil, "pre-key snapshot decoded")
+        let filler = makeStore()
+        filler.replaceTracksForTesting([loaded])
+        var filled = false
+        Task { @MainActor in
+            await filler.indexMissingSearchKeys()
+            filled = true
+        }
+        wait(until: { filled }, timeout: 10)
+        let filledKey = filler.tracks.first?.searchKey
+        expect(filledKey?.contains("zhoujielun") == true, "background key fill")
+        expect(filledKey == filler.tracks.first?.makeSearchKey(), "filled key matches metadata")
+        var againDone = false
+        Task { @MainActor in
+            await filler.indexMissingSearchKeys()
+            againDone = true
+        }
+        wait(until: { againDone }, timeout: 10)
+        expect(filler.tracks.first?.searchKey == filledKey, "second fill is a no-op")
+
+        print("selftest: search-keys — keys present=\(missing == 0), cjk/pinyin/kana/latin queries and pre-key fill=\(ok)")
+        return ok
     }
 
     private static func checkOrder(_ store: LibraryStore) -> Bool {

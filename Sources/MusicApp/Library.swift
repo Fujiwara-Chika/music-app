@@ -53,6 +53,9 @@ final class LibraryStore: ObservableObject {
     /// Off for the self-test and the offscreen renderers: analysing a 5,800-track
     /// library takes minutes and would race the fixtures.
     private(set) var analysesMood: Bool
+    /// Whether old snapshots get their search keys filled in the background.
+    /// Off in the self-test; the scan itself still computes keys for every file.
+    private let indexesSearchKeys: Bool
     @Published private(set) var moodTotal: Int = 0
     @Published private(set) var moodDone: Int = 0
     /// Selected channel in the mood view; nil shows every channel.
@@ -79,6 +82,11 @@ final class LibraryStore: ObservableObject {
     /// Bumped whenever a cover image is replaced, so views showing artwork redraw.
     /// Decoded-cover notifications live on their own publisher; see `ArtworkTicker`.
     let artworkTicker = ArtworkTicker()
+    /// Bumped in one go when a rescan replaces cached covers. Low-frequency
+    /// views (album header thumbnails, the window backdrop) key their task on
+    /// this instead of the per-thumbnail ticker, which would re-render the whole
+    /// table every time a row's cover decoded.
+    @Published private(set) var artworkEpoch = 0
     private var artworkUpgrades: Set<String> = []
     private var artworkUpgradePassStarted = false
     /// Row id (`track:<uuid>`) the table should scroll into view. Row ids are
@@ -98,6 +106,8 @@ final class LibraryStore: ObservableObject {
     /// Incremented on every scan; a pass whose generation no longer matches has
     /// been superseded and must not publish.
     private var scanGeneration = 0
+    /// Guards the background search-key pass from running twice at once.
+    private var isIndexingKeys = false
     /// Covers are decoded bitmaps (~2.4 MB each at 768²), so the cache is capped
     /// by cost: browsing a large library must not grow memory without bound.
     private let artworkCache: NSCache<NSString, NSImage> = {
@@ -164,10 +174,12 @@ final class LibraryStore: ObservableObject {
     /// offscreen renderer) build their own library and must not kick off a scan
     /// of whatever folder the real app happens to have configured.
     init(autoLoad: Bool = true, cacheOnly: Bool = false, analysesMood: Bool = true,
-         cache: SnapshotWriter = SnapshotWriter(), defaults: UserDefaults = .standard) {
+         indexesSearchKeys: Bool = true, cache: SnapshotWriter = SnapshotWriter(),
+         defaults: UserDefaults = .standard) {
         self.cache = cache
         self.defaults = defaults
         self.analysesMood = analysesMood
+        self.indexesSearchKeys = indexesSearchKeys
         pendingScrollRestore = Self.decodeTableScroll(defaults)
         guard autoLoad else { return }
         // A cold start shows an empty library with an "import" call to action.
@@ -186,9 +198,15 @@ final class LibraryStore: ObservableObject {
             // "disc 1, track 1". Either way the counts and playlists just loaded
             // are carried into the scan through `lastCompleteTracks`.
             let stale = snapshot.version < SnapshotWriter.version
-            if (stale || snapshot.tracks.isEmpty), !cacheOnly,
-               FileManager.default.fileExists(atPath: path) {
+            let needsScan = (stale || snapshot.tracks.isEmpty) && !cacheOnly
+                && FileManager.default.fileExists(atPath: path)
+            if needsScan {
                 Task { await self.scan(folder: URL(fileURLWithPath: path)) }
+            } else if indexesSearchKeys, !cacheOnly,
+                      snapshot.tracks.contains(where: { $0.searchKey == nil }) {
+                // Snapshots from before the field existed: fill the keys off the
+                // main actor instead of making the first keystroke do the work.
+                Task { await self.indexMissingSearchKeys() }
             }
             return
         }
@@ -261,8 +279,74 @@ final class LibraryStore: ObservableObject {
         guard !Task.isCancelled else { return }
         // Only replace the library if it is still the one we analysed.
         guard enriched.count == lastCompleteTracks.count else { return }
-        lastCompleteTracks = enriched
-        tracks = enriched
+        // The key pass may have run since `input` was captured: keep its keys by
+        // id so the two background passes cannot undo each other.
+        var keysByID: [UUID: String] = [:]
+        for track in lastCompleteTracks {
+            if let key = track.searchKey { keysByID[track.id] = key }
+        }
+        let merged = enriched.map { track -> Track in
+            guard track.searchKey == nil, let key = keysByID[track.id] else { return track }
+            var copy = track
+            copy.searchKey = key
+            return copy
+        }
+        lastCompleteTracks = merged
+        tracks = merged
+        scheduleSave()
+    }
+
+    /// Fill `Track.searchKey` for tracks restored from a snapshot that predates
+    /// the field. Pure text work, value-passing tasks like the mood pass; the
+    /// results are merged by track id so either pass can finish first.
+    func indexMissingSearchKeys() async {
+        guard !isScanning, !isIndexingKeys else { return }
+        let input = lastCompleteTracks
+        let todo = input.indices.filter { input[$0].searchKey == nil }
+        guard !todo.isEmpty else { return }
+        let generation = scanGeneration
+        isIndexingKeys = true
+        defer { isIndexingKeys = false }
+
+        let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
+        var keys: [Int: String] = [:]
+        keys.reserveCapacity(todo.count)
+        await withTaskGroup(of: (Int, String).self) { group in
+            var next = 0
+            func addNext() {
+                guard next < todo.count else { return }
+                let slot = todo[next]
+                next += 1
+                let track = input[slot]
+                group.addTask { (slot, track.makeSearchKey()) }
+            }
+            for _ in 0..<min(width, todo.count) { addNext() }
+            var done = 0
+            for await (slot, key) in group {
+                keys[slot] = key
+                done += 1
+                addNext()
+                if done % 64 == 0 { await Task.yield() }
+            }
+        }
+        guard !Task.isCancelled, generation == scanGeneration, !isScanning else { return }
+
+        var keyByID: [UUID: String] = [:]
+        keyByID.reserveCapacity(keys.count)
+        for (slot, key) in keys { keyByID[input[slot].id] = key }
+        func merged(_ list: [Track]) -> [Track] {
+            list.map { track in
+                guard track.searchKey == nil, let key = keyByID[track.id] else { return track }
+                var copy = track
+                copy.searchKey = key
+                return copy
+            }
+        }
+        let mergedTracks = merged(tracks)
+        // Assigning an unchanged array would bump `contentVersion` and rebuild
+        // the sorted rows for nothing.
+        if mergedTracks != tracks { tracks = mergedTracks }
+        lastCompleteTracks = merged(lastCompleteTracks)
         scheduleSave()
     }
 
@@ -374,13 +458,25 @@ final class LibraryStore: ObservableObject {
         }
         let q = filterText.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return stampingDiscCounts(pool) }
-        return stampingDiscCounts(pool.filter {
-            $0.title.localizedCaseInsensitiveContains(q) ||
-            $0.album.localizedCaseInsensitiveContains(q) ||
-            $0.artist.localizedCaseInsensitiveContains(q) ||
-            $0.albumArtist.localizedCaseInsensitiveContains(q) ||
-            $0.genre.localizedCaseInsensitiveContains(q)
+        let variants = SearchKey.usesIndex(q) ? SearchKey.queryVariants(q) : []
+        return stampingDiscCounts(pool.filter { track in
+            guard !variants.isEmpty, let key = track.searchKey else {
+                // No key yet (a restored snapshot still being indexed, or a
+                // track built in a test): stay on the cheap plain path. The key
+                // arrives through the published `tracks` and rebuilds this.
+                return Self.plainTextMatch(track, q)
+            }
+            return variants.contains { key.contains($0) }
         })
+    }
+
+    /// The original filter: case-insensitive substring on the visible tags.
+    private static func plainTextMatch(_ track: Track, _ query: String) -> Bool {
+        track.title.localizedCaseInsensitiveContains(query)
+            || track.album.localizedCaseInsensitiveContains(query)
+            || track.artist.localizedCaseInsensitiveContains(query)
+            || track.albumArtist.localizedCaseInsensitiveContains(query)
+            || track.genre.localizedCaseInsensitiveContains(query)
     }
 
     /// Multi-disc rips restart track numbering on each disc, so the row needs the
@@ -843,7 +939,8 @@ final class LibraryStore: ObservableObject {
     private func store(_ image: NSImage, for albumKey: String) {
         artworkMissing.remove(albumKey)
         artworkCount += 1
-        let pixels = Int(image.size.width * image.size.height)
+        let size = SnapshotWriter.pixelSize(of: image)
+        let pixels = Int(size.width * size.height)
         artworkCache.setObject(image, forKey: albumKey as NSString, cost: max(pixels * 4, 1))
     }
 
@@ -870,24 +967,31 @@ final class LibraryStore: ObservableObject {
     private func refreshArtwork(_ albumKey: String,
                                 ifSmallerThan threshold: CGFloat,
                                 markingMissingOnFailure: Bool = false) {
-        let current = artworkCache.object(forKey: albumKey as NSString)?.size.width ?? 0
-        guard current < threshold,
-              !artworkUpgrades.contains(albumKey),
-              let url = tracks.first(where: { $0.albumKey == albumKey })?.url else { return }
+        let cached = artworkCache.object(forKey: albumKey as NSString)
+        let current = cached.map { SnapshotWriter.pixelSide(of: $0) } ?? 0
+        guard current < threshold, !artworkUpgrades.contains(albumKey) else { return }
+        let urls = tracks.filter { $0.albumKey == albumKey }.compactMap(\.url)
+        guard !urls.isEmpty else { return }
         artworkUpgrades.insert(albumKey)
         Task {
-            // `avatarData(from:)` is a plain async function, so the file read and
-            // the WebP/PNG/JPEG decode happen off the main actor; only the
-            // dictionary swap comes back here.
-            let data = await LibraryStore.embeddedArtworkData(from: url)
-            guard let data, let fresh = NSImage(data: data), fresh.size.width > current else {
+            // `embeddedArtworkData(from:)` is a plain async function, so the file
+            // read and decode happen off the main actor; only the dictionary
+            // swap comes back here. Pick the largest cover among the album's
+            // files: mixed-cover albums used to keep whichever track was first.
+            let fresh = await Self.bestEmbeddedArtwork(
+                urls: urls, stopAt: CGFloat(SnapshotWriter.maxArtworkSide * 0.9))
+            let freshSide = fresh.map { SnapshotWriter.pixelSide(of: $0) } ?? 0
+            guard let fresh, freshSide > current else {
                 artworkUpgrades.remove(albumKey)
-                if markingMissingOnFailure, data == nil { artworkMissing.insert(albumKey) }
+                if markingMissingOnFailure, fresh == nil { artworkMissing.insert(albumKey) }
                 return
             }
             cache.writeArtwork(fresh, for: albumKey)
             store(fresh, for: albumKey)
+            thumbnailCache.removeAllObjects()
+            artworkEpoch &+= 1
             artworkTicker.bump(album: albumKey)
+            artworkUpgrades.remove(albumKey)
         }
     }
 
@@ -897,25 +1001,32 @@ final class LibraryStore: ObservableObject {
     func startArtworkUpgradePass() {
         guard !artworkUpgradePassStarted, !isDemoLibrary, !tracks.isEmpty else { return }
         artworkUpgradePassStarted = true
-        let urlByKey = Dictionary(tracks.map { ($0.albumKey, $0.url) }, uniquingKeysWith: { first, _ in first })
+        let urlsByKey = Dictionary(grouping: tracks.compactMap { track -> (String, URL)? in
+            guard let url = track.url else { return nil }
+            return (track.albumKey, url)
+        }, by: { $0.0 }).mapValues { $0.map(\.1) }
         let threshold = Int(SnapshotWriter.maxArtworkSide * 0.9)
+        let stopAt = CGFloat(threshold)
         Task {
-            var done = 0
-            for (albumKey, url) in urlByKey {
-                if let side = cache.artworkPixelSide(for: albumKey), side >= threshold { continue }
-                guard let url, let data = await LibraryStore.embeddedArtworkData(from: url),
-                      let fresh = NSImage(data: data), fresh.size.width > 1 else { continue }
+            // Any cover at least this sharp is worth switching to.
+            var changed: [String] = []
+            for (albumKey, urls) in urlsByKey {
+                let current = cache.artworkPixelSide(for: albumKey) ?? 0
+                if current >= threshold { continue }
+                guard let fresh = await Self.bestEmbeddedArtwork(
+                    urls: urls, stopAt: stopAt) else { continue }
+                let freshSide = Int(SnapshotWriter.pixelSide(of: fresh).rounded())
+                guard freshSide > current else { continue }
                 cache.writeArtwork(fresh, for: albumKey)
                 store(fresh, for: albumKey)
-                done += 1
-                if done % 8 == 0 {
-                    artworkTicker.bump(album: albumKey)
-                    await Task.yield()
-                }
+                thumbnailCache.removeAllObjects()
+                changed.append(albumKey)
+                if changed.count % 8 == 0 { await Task.yield() }
             }
-            if done > 0 {
-                artworkTicker.bump(album: "")
-                NSLog("Nocturne: upgraded %d cached covers", done)
+            if !changed.isEmpty {
+                artworkEpoch &+= 1
+                artworkTicker.bump(albums: changed)
+                NSLog("Nocturne: upgraded %d cached covers", changed.count)
             }
         }
     }
@@ -923,11 +1034,37 @@ final class LibraryStore: ObservableObject {
     /// Reads the artwork bytes embedded in one audio file.
     static func embeddedArtworkData(from url: URL) async -> Data? {
         let asset = AVURLAsset(url: url)
-        guard let items = try? await asset.load(.commonMetadata) else { return nil }
-        for item in items where item.commonKey == .commonKeyArtwork {
-            if let data = try? await item.load(.dataValue) { return data }
+        if let items = try? await asset.load(.commonMetadata) {
+            for item in items where item.commonKey == .commonKeyArtwork {
+                if let data = try? await item.load(.dataValue), !data.isEmpty { return data }
+            }
+        }
+        // Some encoders only surface the iTunes `covr` atom through `.metadata`.
+        if let items = try? await asset.load(.metadata) {
+            for item in items {
+                guard let id = item.identifier?.rawValue.lowercased(), id.contains("covr") else { continue }
+                if let data = try? await item.load(.dataValue), !data.isEmpty { return data }
+            }
         }
         return nil
+    }
+
+    /// Largest embedded cover among one album's files. Stops as soon as a cover
+    /// reaches `stopAt` on its longest side, so normal albums read one file.
+    static func bestEmbeddedArtwork(urls: [URL], stopAt: CGFloat) async -> NSImage? {
+        var best: NSImage?
+        var bestSide: CGFloat = 0
+        for url in urls {
+            guard let data = await embeddedArtworkData(from: url),
+                  let image = NSImage(data: data) else { continue }
+            let side = SnapshotWriter.pixelSide(of: image)
+            if side > bestSide {
+                best = image
+                bestSide = side
+            }
+            if bestSide >= stopAt { break }
+        }
+        return best
     }
 
     /// Number of albums with artwork (used by the headless self test).
@@ -1277,8 +1414,38 @@ final class LibraryStore: ObservableObject {
         let ext = file.url.pathExtension.lowercased()
         t.codec = (ext == "m4a" || ext == "aac") ? "AAC" : ext.uppercased()
         t.profile = (ext == "flac" || ext == "wav" || ext == "aiff") ? "PCM" : "LC"
+        t.searchKey = t.makeSearchKey()
 
         return ParsedFile(index: index, track: t, artwork: artworkData)
+    }
+
+    /// Fill search keys for tracks that were reused from an old snapshot (they
+    /// already have their tags, so this never opens a file). Value-passing
+    /// tasks, width follows the mood pass.
+    nonisolated static func fillSearchKeys(_ input: [Track]) async -> [Track] {
+        let todo = input.indices.filter { input[$0].searchKey == nil }
+        guard !todo.isEmpty else { return input }
+        var result = input
+        let width = max(2, ProcessInfo.processInfo.activeProcessorCount / 2)
+        await withTaskGroup(of: (Int, String).self) { group in
+            var next = 0
+            func addNext() {
+                guard next < todo.count else { return }
+                let slot = todo[next]
+                next += 1
+                let track = input[slot]
+                group.addTask { (slot, track.makeSearchKey()) }
+            }
+            for _ in 0..<min(width, todo.count) { addNext() }
+            var done = 0
+            for await (slot, key) in group {
+                result[slot].searchKey = key
+                done += 1
+                addNext()
+                if done % 64 == 0 { await Task.yield() }
+            }
+        }
+        return result
     }
 
     func scan(folder: URL) async {
@@ -1399,7 +1566,15 @@ final class LibraryStore: ObservableObject {
                 }
                 slots[result.index] = result.track
                 if let data = result.artwork, let image = NSImage(data: data) {
-                    art[result.track.albumKey] = image
+                    // An album whose files carry different covers must resolve to
+                    // the sharpest one; last-writer-wins left low-res art behind
+                    // whenever that file's worker happened to finish later.
+                    let key = result.track.albumKey
+                    let side = SnapshotWriter.pixelSide(of: image)
+                    if let existing = art[key],
+                       SnapshotWriter.pixelSide(of: existing) >= side { } else {
+                        art[key] = image
+                    }
                 }
                 parsed += 1
                 metadataReads += 1
@@ -1412,10 +1587,15 @@ final class LibraryStore: ObservableObject {
         }
         guard generation == scanGeneration, !Task.isCancelled else { return }
 
+        // A snapshot written before `Track.searchKey` existed has reused tracks
+        // without a key; fill those without re-opening any files. Freshly parsed
+        // tracks already carry their key.
+        let keyed = await Self.fillSearchKeys(slots.compactMap { $0 })
+
         // Files that have never been analysed get their mood pass here, while the
         // scan is still "in progress" — the table shows rows as they arrive and
         // the sidebar shows the progress.
-        let ordered = await enrichMood(slots.compactMap { $0 })
+        let ordered = await enrichMood(keyed)
         scheduleMemoryRelief()
         NSLog("Nocturne: scan finished in %.1fs — %d files, %d parsed, %d reused",
               Date().timeIntervalSince(started), ordered.count, parsed, reused)
@@ -1463,6 +1643,8 @@ final class LibraryStore: ObservableObject {
         tracks = scanned
         lastCompleteTracks = scanned
         artworkCache.removeAllObjects()
+        thumbnailCache.removeAllObjects()
+        thumbnailLoading.removeAll()
         // A fresh scan may have read covers for albums that were previously
         // judged cover-less — including covers dropped into the cache directory
         // from outside — so the negative cache is dropped wholesale. The cost is
@@ -1471,6 +1653,9 @@ final class LibraryStore: ObservableObject {
         artworkLoading.removeAll()
         artworkUpgrades.subtract(art.keys)
         loadBundledArtwork()   // bundled demo art stays available as a fallback
+        // The parsed covers are already in memory: publish them now instead of
+        // letting views race the queued disk write and reload the old JPEG.
+        for (key, image) in art { store(image, for: key) }
         isDemoLibrary = false
         sourceName = folder.lastPathComponent
         // Select the first row the table will actually show, so the right panel
@@ -1485,8 +1670,13 @@ final class LibraryStore: ObservableObject {
                                        tracks: scanned, playlists: playlists,
                                        trackIDsByPath: orphanTrackIDs)
         // The writer owns its own serial queue, so the snapshot and its covers
-        // land in one ordered pass; no detached task, no global override.
-        cache.write(snapshot, artworks: art)
+        // land in one ordered pass; no detached task, no global override. Album
+        // covers extracted on this scan replace whatever old JPEG was cached.
+        cache.write(snapshot, artworks: art, replacingArtwork: true)
+        if !art.isEmpty {
+            artworkEpoch &+= 1
+            artworkTicker.bump(albums: art.keys)
+        }
     }
 
     /// `trkn` / `disk` are **binary** iTunes atoms: two reserved bytes, then
@@ -1566,8 +1756,13 @@ final class LibraryStore: ObservableObject {
 
     func loadDemoLibrary() {
         scanGeneration &+= 1
-        tracks = DemoData.tracks
-        lastCompleteTracks = DemoData.tracks
+        let demo = DemoData.tracks.map { track -> Track in
+            var copy = track
+            if copy.searchKey == nil { copy.searchKey = copy.makeSearchKey() }
+            return copy
+        }
+        tracks = demo
+        lastCompleteTracks = demo
         playlists = []
         artworkCache.removeAllObjects()
         artworkMissing.removeAll()
