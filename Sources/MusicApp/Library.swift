@@ -265,16 +265,24 @@ final class LibraryStore: ObservableObject {
         scheduleMemoryRelief()
         // A snapshot from before the mood feature has no readings: analyse it in
         // the background instead of making the user hit ⌘R.
-        if analysesMood, snapshot.tracks.contains(where: { $0.mood == nil && $0.url != nil }) {
+        if analysesMood, snapshot.tracks.contains(where: { Self.needsMoodAnalysis($0) }) {
             Task { await self.analyseMissingMood() }
         }
+    }
+
+    /// Whether a track needs the current mood algorithm run over it. Older
+    /// snapshots have `version == nil`, so they are re-analysed in the background
+    /// instead of keeping the old Krumhansl-only readings forever.
+    static func needsMoodAnalysis(_ track: Track) -> Bool {
+        guard track.url != nil else { return false }
+        return (track.mood?.version ?? 1) < MoodAnalyzer.version
     }
 
     /// Fill in `Track.mood` for whatever the snapshot did not carry, then persist.
     func analyseMissingMood() async {
         guard !isScanning, moodTotal == 0 else { return }
         let input = lastCompleteTracks
-        guard input.contains(where: { $0.mood == nil && $0.url != nil }) else { return }
+        guard input.contains(where: { Self.needsMoodAnalysis($0) }) else { return }
         let enriched = await enrichMood(input)
         guard !Task.isCancelled else { return }
         // Only replace the library if it is still the one we analysed.
@@ -1722,7 +1730,7 @@ final class LibraryStore: ObservableObject {
     /// a rescan only pays for files whose mtime/size changed.
     private func enrichMood(_ input: [Track]) async -> [Track] {
         guard analysesMood else { return input }
-        let todo = input.indices.filter { input[$0].mood == nil && input[$0].url != nil }
+        let todo = input.indices.filter { Self.needsMoodAnalysis(input[$0]) }
         guard !todo.isEmpty else { return input }
         moodTotal = todo.count
         moodDone = 0
