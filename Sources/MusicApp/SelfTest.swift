@@ -300,27 +300,80 @@ enum SelfTest {
         let clickURL = folder.appendingPathComponent("click120.wav")
         let majorURL = folder.appendingPathComponent("major.wav")
         let minorURL = folder.appendingPathComponent("minor.wav")
+        let progressionURL = folder.appendingPathComponent("C-I-IV-V-I.wav")
         guard makeClickTrack(clickURL, bpm: 120, seconds: 8),
               makeTriad(majorURL, frequencies: [261.63, 329.63, 392.00], seconds: 8),
-              makeTriad(minorURL, frequencies: [220.00, 261.63, 329.63], seconds: 8)
+              makeTriad(minorURL, frequencies: [220.00, 261.63, 329.63], seconds: 8),
+              makeChordProgression(progressionURL, roots: [261.63, 349.23, 392.00, 261.63],
+                                   major: true, secondsPerChord: 4)
         else {
             print("selftest: mood fixtures failed")
             return false
         }
         guard let click = MoodAnalyzer.analyze(url: clickURL),
               let major = MoodAnalyzer.analyze(url: majorURL),
-              let minor = MoodAnalyzer.analyze(url: minorURL)
+              let minor = MoodAnalyzer.analyze(url: minorURL),
+              let progression = MoodAnalyzer.analyze(url: progressionURL)
         else {
             print("selftest: mood analysis returned nothing")
             return false
         }
         let tempoOK = abs(click.tempo - 120) <= 6
         let majorOK = major.key.hasPrefix("C") || major.key.hasPrefix("F") || major.key.hasPrefix("G")
+        let minorOK = minor.key == "Am"
+        let progressionOK = progression.key == "C" && progression.valence > minor.valence
         let valenceOK = major.valence > minor.valence + 0.15
         let channel = MoodChannel.classify(MoodFeatures(tempo: 150, valence: 0.6, energy: 0.8, key: "C"))
         let channelOK = channel == .upbeat
-        print("selftest: mood — tempo=\(Int(click.tempo.rounded())) major=\(major.key)/\(String(format: "%+.2f", major.valence)) minor=\(minor.key)/\(String(format: "%+.2f", minor.valence)) channel=\(channel.title)")
-        return tempoOK && majorOK && valenceOK && channelOK
+        var legacy = MoodFeatures(tempo: 120, valence: 0.2, energy: 0.7, key: "C")
+        legacy.version = nil
+        var current = legacy
+        current.version = MoodAnalyzer.version
+        let versionOK = LibraryStore.needsMoodAnalysis(Track(title: "x", artist: "a", albumArtist: "a",
+                                                              album: "A", url: URL(fileURLWithPath: "/tmp/x"),
+                                                              mood: legacy))
+            && !LibraryStore.needsMoodAnalysis(Track(title: "x", artist: "a", albumArtist: "a",
+                                                      album: "A", url: URL(fileURLWithPath: "/tmp/x"),
+                                                      mood: current))
+        print("selftest: mood — tempo=\(Int(click.tempo.rounded())) major=\(major.key)/\(String(format: "%+.2f", major.valence)) minor=\(minor.key)/\(String(format: "%+.2f", minor.valence)) progression=\(progression.key)/\(String(format: "%+.2f", progression.valence)) channel=\(channel.title) version=\(versionOK)")
+        return tempoOK && majorOK && minorOK && progressionOK && valenceOK && channelOK && versionOK
+    }
+
+    /// Four-chord pop progression with a bass root and a few harmonics per
+    /// chord: the old analyser flipped I–IV–V–I onto the dominant key.
+    private static func makeChordProgression(_ url: URL, roots: [Double],
+                                             major: Bool, secondsPerChord: Double) -> Bool {
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2) else { return false }
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        let seconds = secondsPerChord * Double(roots.count)
+        guard let file = try? AVAudioFile(forWriting: url, settings: settings),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format,
+                                            frameCapacity: AVAudioFrameCount(44_100 * seconds))
+        else { return false }
+        buffer.frameLength = AVAudioFrameCount(44_100 * seconds)
+        let thirdRatio = major ? pow(2.0, 4.0 / 12.0) : pow(2.0, 3.0 / 12.0)
+        let fifthRatio = pow(2.0, 7.0 / 12.0)
+        if let channels = buffer.floatChannelData {
+            for channel in 0..<Int(format.channelCount) {
+                for frame in 0..<Int(buffer.frameLength) {
+                    let time = Double(frame) / 44_100
+                    let chordIndex = min(roots.count - 1, Int(time / secondsPerChord))
+                    let root = roots[chordIndex]
+                    let frequencies = [root / 4, root, root * thirdRatio, root * fifthRatio]
+                    var value = 0.0
+                    for (noteIndex, frequency) in frequencies.enumerated() {
+                        let weight = noteIndex == 0 ? 1.0 : (noteIndex == 1 ? 0.8 : 0.7)
+                        value += weight * (sin(2 * .pi * frequency * time)
+                            + 0.35 * sin(2 * .pi * frequency * 2 * time)
+                            + 0.20 * sin(2 * .pi * frequency * 3 * time))
+                    }
+                    channels[channel][frame] = Float(0.06 * value)
+                }
+            }
+        }
+        do { try file.write(from: buffer) } catch { return false }
+        return true
     }
 
     private static func makeClickTrack(_ url: URL, bpm: Double, seconds: Double) -> Bool {

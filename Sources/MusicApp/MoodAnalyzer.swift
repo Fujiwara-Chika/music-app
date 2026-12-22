@@ -3,19 +3,33 @@ import Accelerate
 import Foundation
 
 /// Offline mood analysis: decode a few windows of a file, take an FFT of each,
-/// and reduce them to `tempo` (onset autocorrelation), `valence` (major/minor
-/// tonality plus spectral brightness) and `energy` (short-term RMS).
+/// and reduce them to `tempo` (log-magnitude spectral flux → comb tempo),
+/// `valence` (major/minor key evidence from chroma profiles + chord triads,
+/// plus spectral brightness) and `energy` (short-term RMS on a dB scale).
 ///
-/// Everything runs at 22.05 kHz mono — enough for chroma below 2 kHz and a
+/// Everything runs at ~22.05 kHz mono — enough for chroma below 2 kHz and a
 /// spectral centroid, and 2× cheaper than the file's own rate. The whole library
 /// is analysed once and stored in the snapshot; a rescan only touches files whose
 /// mtime/size changed.
 enum MoodAnalyzer {
+    /// Bumped when the analysis changes meaning. Snapshots carrying an older
+    /// (or missing) version are re-analysed in the background.
+    static let version = 2
+
     /// Windows per track and their length. Three 20 s slices land inside the
     /// arrangement without spending a minute decoding a 5 minute track.
     static let windowSeconds = 20.0
     static let windowCount = 3
     static let analysisRate = 22_050.0
+
+    private struct WindowStats {
+        let tempo: Double
+        let energy: Double
+        let brightness: Double
+        let chroma: [Double]
+        let rootWeights: [Double]
+        let chordBalance: Double
+    }
 
     /// Track count the caller uses to report progress; the analyser itself is
     /// stateless so it can run on any number of tasks.
@@ -35,7 +49,7 @@ enum MoodAnalyzer {
         let step = max(1, Int((sampleRate / analysisRate).rounded()))
         let effectiveRate = sampleRate / Double(step)
 
-        var collected: [(tempo: Double, valence: Double, energy: Double, key: String)] = []
+        var collected: [WindowStats] = []
         collected.reserveCapacity(windows)
 
         for index in 0..<windows {
@@ -61,42 +75,82 @@ enum MoodAnalyzer {
         }
 
         let tempo = median(collected.map(\.tempo))
-        let valence = median(collected.map(\.valence))
         let energy = median(collected.map(\.energy))
-        let key = collected[collected.count / 2].key
+        let brightness = median(collected.map(\.brightness))
+        let chordBalance = collected.map(\.chordBalance).reduce(0, +) / Double(collected.count)
+
+        // Merge the windows' chroma and chord-root histograms before estimating
+        // the key once: picking a single window's key lost to a one-chord bridge
+        // and flipped relative keys like C major ↔ A minor.
+        var chroma = [Double](repeating: 0, count: 12)
+        var roots = [Double](repeating: 0, count: 12)
+        for window in collected {
+            let total = window.chroma.reduce(0, +)
+            if total > 0 {
+                for value in 0..<12 { chroma[value] += window.chroma[value] / total }
+            }
+            for value in 0..<12 { roots[value] += window.rootWeights[value] }
+        }
+        let rootTotal = roots.reduce(0, +)
+        let rootShare = rootTotal > 0 ? roots.map { $0 / rootTotal } : [Double](repeating: 1.0 / 12, count: 12)
+        let (key, tonality) = estimateKey(chroma, chordBalance: chordBalance, rootShare: rootShare)
+        // Tonality dominates (it is what "major vs minor" means), brightness
+        // nudges relative to a typical pop centroid (~0.62 here): a bright
+        // minor track is less gloomy than a dull one, without every track
+        // drifting positive from the common bright-master baseline.
+        let brightnessSignal = min(max((brightness - 0.62) / 0.30, -1), 1)
+        let valence = min(max(0.80 * tonality + 0.20 * brightnessSignal, -1), 1)
+
         // tempo == 0 means "no usable beat" (pads, drones); the map centres those
         // instead of dropping them.
-        guard tempo >= 0, tempo.isFinite, valence.isFinite else { return nil }
+        guard tempo >= 0, tempo.isFinite, valence.isFinite, energy.isFinite else { return nil }
         return MoodFeatures(tempo: tempo,
                             valence: min(max(valence, -1), 1),
                             energy: min(max(energy, 0), 1),
-                            key: key)
+                            key: key,
+                            version: version)
     }
 
     // MARK: - One window
 
-    private static func analyzeWindow(_ samples: [Float], rate: Double) -> (tempo: Double, valence: Double, energy: Double, key: String)? {
+    private static func analyzeWindow(_ samples: [Float], rate: Double) -> WindowStats? {
         let bufferSize = 2048
         let hop = 512
         let bins = bufferSize / 2
         guard samples.count > bufferSize * 8 else { return nil }
 
+        // Loudness in dBFS, then normalise the copy used for spectral features
+        // so quiet and loud masters produce comparable onset/chroma strengths.
+        var squareSum = 0.0
+        for sample in samples { squareSum += Double(sample) * Double(sample) }
+        let rawRms = (squareSum / Double(samples.count)).squareRoot()
+        let energy = min(max((20 * log10(max(rawRms, 1e-6)) + 36) / 30, 0), 1)
+        let featureGain = Float(min(max(0.1 / max(rawRms, 1e-4), 0.1), 20))
+
         var window = [Float](repeating: 0, count: bufferSize)
         vDSP_hann_window(&window, vDSP_Length(bufferSize), Int32(vDSP_HANN_NORM))
+        // Fold the normalisation gain into the window so the inner loop keeps
+        // one vector multiply.
+        var gainWindow = window
+        vDSP_vsmul(gainWindow, 1, [featureGain], &gainWindow, 1, vDSP_Length(bufferSize))
 
         var real = [Float](repeating: 0, count: bins)
         var imaginary = [Float](repeating: 0, count: bins)
         var magnitudes = [Float](repeating: 0, count: bins)
         var windowed = [Float](repeating: 0, count: bufferSize)
-        var previous = [Float](repeating: 0, count: bins)
+
+        let fluxBins = min(bins, max(2, Int(8_000 / (rate / Double(bufferSize)))))
+        var previousLog = [Float](repeating: 0, count: fluxBins)
         var flux: [Double] = []
         flux.reserveCapacity(samples.count / hop)
 
         var chroma = [Double](repeating: 0, count: 12)
+        var frameChroma = [Double](repeating: 0, count: 12)
+        var chordBalanceSum = 0.0
+        var chordFrames = 0
+        var rootWeights = [Double](repeating: 0, count: 12)
         var centroidSum = 0.0
         var centroidWeight = 0.0
-        var squareSum = 0.0
-        var frames = 0
 
         let binWidth = rate / Double(bufferSize)
         let log2Size = vDSP_Length(round(log2(Double(bufferSize))))
@@ -107,7 +161,7 @@ enum MoodAnalyzer {
         while start + bufferSize <= samples.count {
             samples.withUnsafeBufferPointer { pointer in
                 let base = pointer.baseAddress! + start
-                vDSP_vmul(base, 1, window, 1, &windowed, 1, vDSP_Length(bufferSize))
+                vDSP_vmul(base, 1, gainWindow, 1, &windowed, 1, vDSP_Length(bufferSize))
             }
 
             real.withUnsafeMutableBufferPointer { realPointer in
@@ -129,55 +183,94 @@ enum MoodAnalyzer {
                 }
             }
 
-            // Spectral flux drives tempo; only the low band matters for onsets
-            // and it keeps the envelope from following cymbal noise.
-            let fluxBins = min(bins, Int(4_000 / binWidth))
+            // Log-magnitude spectral flux: compress dynamic range so a loud bass
+            // hit and a quiet snare both register, and keep the onset envelope
+            // from following overall level changes.
             var frameFlux = 0.0
-            for bin in 0..<fluxBins {
-                let value = magnitudes[bin]
-                let difference = value - previous[bin]
+            for bin in 1..<fluxBins {
+                let logMagnitude = log1p(magnitudes[bin])
+                let difference = logMagnitude - previousLog[bin - 1]
                 if difference > 0 { frameFlux += Double(difference) }
-                previous[bin] = value
+                previousLog[bin - 1] = logMagnitude
             }
             flux.append(frameFlux)
 
-            // Chroma over 65 Hz…2 kHz, and the centroid over the full band.
-            var frameCentroid = 0.0
-            var frameMagnitude = 0.0
+            // Chroma over 55 Hz…2.1 kHz with fractional semitone interpolation
+            // (a sharp bin boundary loses energy for detuned/off-A440 music).
+            // Values are log-compressed and frame-normalised before voting.
+            for value in 0..<12 { frameChroma[value] = 0 }
+            var frameMoment = 0.0
             for bin in 1..<bins {
                 let frequency = Double(bin) * binWidth
-                let magnitude = Double(magnitudes[bin])
-                frameCentroid += frequency * magnitude
-                frameMagnitude += magnitude
-                guard frequency >= 65, frequency <= 2_000, magnitude > 0 else { continue }
+                frameMoment += Double(magnitudes[bin])
+                guard frequency >= 55, frequency <= 2_100, magnitudes[bin] > 0 else { continue }
                 let midi = 69 + 12 * log2(frequency / 440.0)
-                let pitchClass = ((Int(midi.rounded()) % 12) + 12) % 12
-                chroma[pitchClass] += magnitude
+                let lower = Int(floor(midi))
+                let fraction = midi - Double(lower)
+                let p0 = ((lower % 12) + 12) % 12
+                let p1 = (p0 + 1) % 12
+                let magnitude = log1p(Double(magnitudes[bin]))
+                frameChroma[p0] += magnitude * (1 - fraction)
+                frameChroma[p1] += magnitude * fraction
             }
-            if frameMagnitude > 0 {
-                centroidSum += frameCentroid / frameMagnitude
+            let chromaTotal = frameChroma.reduce(0, +)
+            if chromaTotal > 1e-12 {
+                for value in 0..<12 { frameChroma[value] /= chromaTotal }
+                for value in 0..<12 { chroma[value] += frameChroma[value] }
+                // Major/minor triad templates vote per frame on the normalised
+                // chroma; the root that wins most frames becomes the tonic
+                // evidence. A weak frame (noise, drums only) contributes little
+                // because both qualities fit badly.
+                var bestScore = 0.0
+                var bestRoot = 0
+                var bestMajor = 0.0
+                var bestMinor = 0.0
+                for root in 0..<12 {
+                    let fifth = frameChroma[(root + 7) % 12]
+                    let major = frameChroma[root] + 0.85 * frameChroma[(root + 4) % 12] + 0.75 * fifth
+                    let minor = frameChroma[root] + 0.85 * frameChroma[(root + 3) % 12] + 0.75 * fifth
+                    let score = max(major, minor)
+                    if score > bestScore {
+                        bestScore = score
+                        bestRoot = root
+                        bestMajor = major
+                        bestMinor = minor
+                    }
+                }
+                rootWeights[bestRoot] += 1
+                chordBalanceSum += (bestMajor - bestMinor) / max(bestScore, 1e-9)
+                chordFrames += 1
+            }
+
+            // Spectral centroid over the analysed band.
+            var weightedFrequency = 0.0
+            var weightedMagnitude = 0.0
+            for bin in 1..<bins {
+                let frequency = Double(bin) * binWidth
+                guard frequency <= 8_000 else { break }
+                let magnitude = Double(magnitudes[bin])
+                weightedFrequency += frequency * magnitude
+                weightedMagnitude += magnitude
+            }
+            if weightedMagnitude > 0, frameMoment > 0 {
+                centroidSum += weightedFrequency / weightedMagnitude
                 centroidWeight += 1
             }
 
-            for sample in samples[start..<(start + bufferSize)] {
-                squareSum += Double(sample) * Double(sample)
-            }
-            frames += 1
             start += hop
         }
 
-        guard frames > 0 else { return nil }
+        let frameCount = flux.count
+        guard frameCount > 0, chroma.reduce(0, +) > 0 else { return nil }
 
+        // Divide by frames so the balance is in a -1…+1 range no matter the
+        // window length.
+        let chordBalance = chordFrames > 0 ? chordBalanceSum / Double(chordFrames) : 0
         let tempo = estimateTempo(flux: flux, hopSeconds: Double(hop) / rate)
         let centroid = centroidWeight > 0 ? centroidSum / centroidWeight : 0
         let brightness = min(max(log(max(centroid, 50) / 200) / log(8_000 / 200), 0), 1)
-        let rms = (squareSum / Double(frames * bufferSize)).squareRoot()
-        let energy = min(max(rms / 0.3, 0), 1)
-        let (key, tonality) = estimateKey(chroma)
-        // Tonality dominates (it is what "major vs minor" means) and brightness
-        // nudges: a bright minor track is less gloomy than a dull one.
-        let valence = min(max(0.72 * tonality + 0.28 * (2 * brightness - 1), -1), 1)
-        return (tempo, valence, energy, key)
+        return WindowStats(tempo: tempo, energy: energy, brightness: brightness,
+                           chroma: chroma, rootWeights: rootWeights, chordBalance: chordBalance)
     }
 
     // MARK: - Tempo
@@ -274,10 +367,14 @@ enum MoodAnalyzer {
 
     // MARK: - Key
 
-    /// Krumhansl–Kessler profiles: correlate the chroma vector with all 24
-    /// rotations and keep the best. Returns the key name and a -1…+1 tonality
-    /// (major positive, minor negative).
-    private static func estimateKey(_ chroma: [Double]) -> (String, Double) {
+    /// Krumhansl–Kessler profiles plus tone-template votes: correlate the chroma
+    /// vector with all 24 rotations, compare the best major against the best
+    /// minor (not same-root only, which confused C major with A minor), then
+    /// blend with the per-frame major/minor triad balance.
+    /// Returns the key name and a -1…+1 tonality (major positive, minor negative).
+    private static func estimateKey(_ chroma: [Double],
+                                    chordBalance: Double,
+                                    rootShare: [Double]) -> (String, Double) {
         let major = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
         let minor = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
         let names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -299,22 +396,40 @@ enum MoodAnalyzer {
             return dot / (a.squareRoot() * b.squareRoot())
         }
 
-        var bestScore = -Double.greatestFiniteMagnitude
-        var bestRotation = 0
-        var bestIsMajor = true
+        var majorScores = [Double](repeating: 0, count: 12)
+        var minorScores = [Double](repeating: 0, count: 12)
+        var bestMajorScore = -Double.greatestFiniteMagnitude
+        var bestMinorScore = -Double.greatestFiniteMagnitude
         for rotation in 0..<12 {
             let majorScore = correlation(major, rotatedBy: rotation)
-            if majorScore > bestScore { bestScore = majorScore; bestRotation = rotation; bestIsMajor = true }
             let minorScore = correlation(minor, rotatedBy: rotation)
-            if minorScore > bestScore { bestScore = minorScore; bestRotation = rotation; bestIsMajor = false }
+            majorScores[rotation] = majorScore
+            minorScores[rotation] = minorScore
+            if majorScore > bestMajorScore { bestMajorScore = majorScore }
+            if minorScore > bestMinorScore { bestMinorScore = minorScore }
         }
-        let name = names[bestRotation] + (bestIsMajor ? "" : "m")
-        // How much better the winner is than the best of the opposite mode at the
-        // same root: that difference is what "sounds major" actually means here.
-        let majorAtRoot = correlation(major, rotatedBy: bestRotation)
-        let minorAtRoot = correlation(minor, rotatedBy: bestRotation)
-        let tonality = (majorAtRoot - minorAtRoot) * 4
-        return (name, min(max(tonality, -1), 1))
+
+        // Profile separation is small (relative keys share most pitch classes);
+        // triad votes are a stronger direct read of major vs minor chords.
+        let profileEvidence = min(max((bestMajorScore - bestMinorScore) * 20, -1), 1)
+        let chordEvidence = min(max(chordBalance * 20, -1), 1)
+        let tonality = min(max(0.55 * profileEvidence + 0.45 * chordEvidence, -1), 1)
+        let isMajor = tonality >= 0
+        let modeScores = isMajor ? majorScores : minorScores
+        // The root is the mode-consistent rotation whose triad matched most
+        // frames. The old best-profile rotation confused C major with G major
+        // on I–IV–V–I because the dominant chord dominates raw chroma.
+        var rotation = 0
+        var bestRootScore = -Double.greatestFiniteMagnitude
+        for candidate in 0..<12 {
+            let score = modeScores[candidate] + 0.75 * rootShare[candidate]
+            if score > bestRootScore {
+                bestRootScore = score
+                rotation = candidate
+            }
+        }
+        let name = names[rotation] + (isMajor ? "" : "m")
+        return (name, tonality)
     }
 
     // MARK: - Decoding
