@@ -1860,6 +1860,16 @@ enum SelfTest {
         player.play(a, in: list)
         player.next()
         let shuffleMoves = player.currentTrack?.title != "A" && player.isPlaying
+        let firstShuffle = player.currentTrack?.title
+        player.next()
+        let secondShuffle = player.currentTrack?.title
+        player.previous()
+        let shuffleBackReturns = player.currentTrack?.title == firstShuffle
+        player.next()
+        let shuffleForwardReturns = player.currentTrack?.title == secondShuffle
+        player.previous()
+        player.previous()
+        let shuffleBackTwice = player.currentTrack?.title == "A"
 
         // Cycling walks all four modes and comes back around.
         player.playMode = .sequential
@@ -1877,8 +1887,9 @@ enum SelfTest {
         player.handleTrackEnd()
         let endStopsAtLast = player.currentTrack?.title == "C" && !player.isPlaying
 
-        print("selftest: modes — 顺序停=\(sequentialStops), 列表循环回绕=\(repeatAllWraps), 单曲循环=\(repeatOneRepeats), 随机换=\(shuffleMoves), 循环切换=\(cycleWraps), 播完续播=\(endAdvances), 连续续播=\(endAdvancesAgain), 末尾停=\(endStopsAtLast)")
+        print("selftest: modes — 顺序停=\(sequentialStops), 列表循环回绕=\(repeatAllWraps), 单曲循环=\(repeatOneRepeats), 随机换=\(shuffleMoves), 随机上一曲=\(shuffleBackReturns), 随机下一曲恢复=\(shuffleForwardReturns), 连按两次上一曲=\(shuffleBackTwice), 循环切换=\(cycleWraps), 播完续播=\(endAdvances), 连续续播=\(endAdvancesAgain), 末尾停=\(endStopsAtLast)")
         return sequentialStops && repeatAllWraps && repeatOneRepeats && shuffleMoves && cycleWraps
+            && shuffleBackReturns && shuffleForwardReturns && shuffleBackTwice
             && endAdvances && endAdvancesAgain && endStopsAtLast
     }
 
