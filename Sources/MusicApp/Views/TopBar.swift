@@ -1,15 +1,13 @@
 import SwiftUI
 
-/// Window chrome, styled the way macOS does it rather than the way the reference
-/// skin did it.
+/// Window chrome following the foobox reference's flat 48pt icon-tab strip and
+/// blue active underline, with macOS's real traffic lights instead of hand-drawn
+/// Windows window buttons.
 ///
-/// The reference screenshot came from a Windows app: a strip of 48pt icon tabs
-/// with a permanent blue underline, a fake borderless "library" pill and three
-/// hand-drawn window buttons on the right. None of that is macOS. Here the real
-/// traffic lights are used (the window keeps its standard buttons, we only make
-/// the title bar transparent), view switching is a native segmented control, and
-/// everything else is SF Symbols in borderless toolbar buttons with the usual
-/// 28pt hit target and rounded hover fill.
+/// The original skin is the look the user wants to keep: a flat row of view
+/// icons, a recessed "library" strip that doubles as the drag handle, and thin
+/// line glyphs. Only the window controls are native macOS: AppKit draws the real
+/// traffic lights at the top left, and the ⋯ popover is macOS-native.
 ///
 /// The buttons take no keyboard focus, so ⌘-less space keeps toggling playback
 /// even after the toolbar has been used.
@@ -25,12 +23,11 @@ struct TopBar: View {
     private enum L {
         /// Room for the traffic lights, which AppKit draws at the top left.
         static let trafficLightInset: CGFloat = 78
+        static let tabWidth: CGFloat = 46
+        static let underlineHeight: CGFloat = 2
         static let controlSize: CGFloat = 28
-        static let symbolSize: CGFloat = 13
-        static let itemSpacing: CGFloat = 6
-        static let groupSpacing: CGFloat = 12
+        static let symbolSize: CGFloat = 15
         static let trailingPadding: CGFloat = 14
-        static let segmentWidth: CGFloat = 168
     }
 
     private static let modes: [(ViewMode, String, String)] = [
@@ -48,32 +45,32 @@ struct TopBar: View {
 
             modePicker
 
-            sourceMenu
-                .padding(.leading, L.groupSpacing)
-
-            // Scans run 15s on a big folder; the menu alone gives no signal.
-            if store.isScanning {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-                    .scaleEffect(0.7)
-                    .frame(width: 16, height: 16)
-                    .padding(.leading, 6)
-                    .help("正在扫描资料库…")
-                    .accessibilityLabel("正在扫描资料库")
+            // Recessed library band: the reference puts the source menu at its
+            // left edge and leaves the rest as a quiet drag handle.
+            HStack(spacing: 6) {
+                sourceMenu
+                if store.isScanning {
+                    ProgressView()
+                        .progressViewStyle(.circular)
+                        .controlSize(.small)
+                        .scaleEffect(0.7)
+                        .frame(width: 16, height: 16)
+                        .help("正在扫描资料库…")
+                        .accessibilityLabel("正在扫描资料库")
+                }
+                if RenderMode.isOffscreen {
+                    Spacer(minLength: 12)
+                } else {
+                    WindowDragHandle()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
+            .frame(height: 30)
+            .padding(.horizontal, 10)
+            .background(palette.controlBG.opacity(0.38))
+            .padding(.leading, 12)
 
-            // Blank strip: the window's only drag handle (see WindowDragHandle).
-            // `ImageRenderer` cannot draw an AppKit view — it would come out as a
-            // yellow placeholder — and an offscreen render has no window to drag.
-            if RenderMode.isOffscreen {
-                Spacer(minLength: 12)
-            } else {
-                WindowDragHandle()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            HStack(spacing: L.itemSpacing) {
+            HStack(spacing: 6) {
                 toolbarButton("locate", symbol: "music.note", help: "定位到当前播放",
                               enabled: player.currentTrack != nil) {
                     guard let id = player.currentTrack?.id else { return }
@@ -95,51 +92,58 @@ struct TopBar: View {
 
     // MARK: - View switcher
 
-    /// A segmented control is how Finder, Mail and Music expose "which view am I
-    /// in"; it also removes the fake active-tab underline entirely.
+    /// Flat 48pt icon tabs with a permanent blue underline on the active view,
+    /// as in the foobox reference. Buttons keep VoiceOver names and allow the
+    /// offscreen render path to draw the same strip without AppKit controls.
     @ViewBuilder
     private var modePicker: some View {
-        // `ImageRenderer` cannot draw AppKit-backed controls (they come out as
-        // yellow placeholders), so the offscreen render path draws the same five
-        // symbols without the segmented chrome.
-        if RenderMode.isOffscreen {
-            HStack(spacing: L.groupSpacing) {
-                ForEach(Self.modes, id: \.0) { mode, symbol, title in
-                    Image(systemName: symbol)
-                        .font(.system(size: L.symbolSize))
-                        .foregroundStyle(store.viewMode == mode ? Theme.textStrong : Theme.text.opacity(0.7))
-                        .help(title)
-                }
-            }
-        } else {
-            Picker("视图", selection: Binding<ViewMode?>(
-            // Optional so that "历史记录 / 最常播放" shows as *no* segment selected
-            // instead of pretending to be the playlist view.
-            get: { store.selectedSection == .library ? store.viewMode : nil },
-            set: { mode in
-                guard let mode else { return }
-                store.selectedSection = .library
-                store.viewMode = mode
-                // Each mode owns its grouping, so a leftover column sort would
-                // silently override it.
-                store.sortColumn = nil
-                store.sortAscending = true
-                store.scrollTarget = nil
-            }
-        )) {
+        let active = store.selectedSection == .library ? store.viewMode : nil
+        HStack(spacing: 0) {
             ForEach(Self.modes, id: \.0) { mode, symbol, title in
-                // A Label with `.iconOnly` keeps the icon-only look but gives
-                // VoiceOver the real name instead of the symbol identifier.
-                Label(title, systemImage: symbol)
-                    .labelStyle(.iconOnly)
-                    .help(title)
-                    .tag(Optional(mode))
+                let isActive = active == mode
+                Group {
+                    if RenderMode.isOffscreen {
+                        Image(systemName: symbol)
+                            .font(.system(size: L.symbolSize, weight: .light))
+                            .foregroundStyle(isActive ? Theme.textStrong : Theme.text.opacity(0.72))
+                            .frame(width: L.tabWidth, height: 52)
+                            .overlay(alignment: .bottom) {
+                                if isActive { Rectangle().fill(palette.accent).frame(height: L.underlineHeight) }
+                            }
+                    } else {
+                        Button {
+                            store.selectedSection = .library
+                            store.viewMode = mode
+                            // Each mode owns its grouping, so a leftover column
+                            // sort would silently override it.
+                            store.sortColumn = nil
+                            store.sortAscending = true
+                            store.scrollTarget = nil
+                        } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: L.symbolSize, weight: .light))
+                                .foregroundStyle(isActive ? Theme.textStrong : Theme.text.opacity(0.72))
+                                .frame(width: L.tabWidth, height: 52)
+                                .background(
+                                    hoveredKey == mode.rawValue
+                                        ? Color.white.opacity(0.06) : .clear
+                                )
+                                .overlay(alignment: .bottom) {
+                                    if isActive { Rectangle().fill(palette.accent).frame(height: L.underlineHeight) }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .onHover { hovering in
+                            if hovering { hoveredKey = mode.rawValue }
+                            else if hoveredKey == mode.rawValue { hoveredKey = nil }
+                        }
+                    }
+                }
+                .help(title)
+                .accessibilityLabel(title)
             }
-        }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .focusable(false)
-            .frame(width: L.segmentWidth)
         }
     }
 
@@ -174,7 +178,6 @@ struct TopBar: View {
                     .truncationMode(.middle)
             }
             .foregroundStyle(Theme.textSecondary)
-            .frame(maxWidth: 190, alignment: .leading)
         }
             .menuStyle(.borderlessButton)
             .menuIndicator(.visible)
