@@ -45,8 +45,8 @@ struct TopBar: View {
 
             modePicker
 
-            // Recessed library band: the reference puts the source menu at its
-            // left edge and leaves the rest as a quiet drag handle.
+            // Reference puts a short recessed "library" band next to the tabs,
+            // then leaves the rest of the bar flat for dragging.
             HStack(spacing: 6) {
                 sourceMenu
                 if store.isScanning {
@@ -58,17 +58,19 @@ struct TopBar: View {
                         .help("正在扫描资料库…")
                         .accessibilityLabel("正在扫描资料库")
                 }
-                if RenderMode.isOffscreen {
-                    Spacer(minLength: 12)
-                } else {
-                    WindowDragHandle()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                Spacer(minLength: 0)
             }
-            .frame(height: 30)
             .padding(.horizontal, 10)
+            .frame(width: 176, height: 30)
             .background(palette.controlBG.opacity(0.38))
             .padding(.leading, 12)
+
+            if RenderMode.isOffscreen {
+                Spacer(minLength: 12)
+            } else {
+                WindowDragHandle()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
 
             HStack(spacing: 6) {
                 toolbarButton("locate", symbol: "music.note", help: "定位到当前播放",
@@ -77,6 +79,10 @@ struct TopBar: View {
                     store.selectedSection = .library
                     store.selectedTrackID = id
                     store.reveal(trackID: id, force: true)
+                }
+
+                toolbarButton("spectrum", symbol: "square.grid.2x2", help: "显示/隐藏频谱") {
+                    appearance.showsSpectrum.toggle()
                 }
 
                 optionsMenu
